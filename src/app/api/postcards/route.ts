@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 import { checkRateLimit, getClientIp, sanitizePlainText } from '@/lib/security';
 import { mapPostcardRow, PostcardRow } from '@/lib/supabase/mappers';
 import {
@@ -16,6 +17,15 @@ const ALLOWED_PIN_COLORS = new Set([
   '#C89B54',
   '#7C3AED',
 ]);
+
+async function getPostcardsWriteClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (url && serviceKey) {
+    return createClient(url, serviceKey, { auth: { persistSession: false } });
+  }
+  return createSupabaseServerClient();
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -90,7 +100,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const supabase = await createSupabaseServerClient();
+    const supabase = await getPostcardsWriteClient();
     const { data, error } = await supabase
       .from('guestbook_postcards')
       .insert({

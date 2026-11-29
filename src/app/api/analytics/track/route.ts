@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { checkRateLimit, getClientIp } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +81,12 @@ function cleanReferrer(rawRef: string, hostHeader: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rate = checkRateLimit(`analytics:${ip}`, 20, 10 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json({ ok: true, throttled: true });
+    }
+
     const supabase = getSupabaseServerClient();
     if (!supabase) {
       return NextResponse.json({ ok: false, skipped: true });
