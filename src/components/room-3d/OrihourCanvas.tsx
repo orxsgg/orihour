@@ -34,6 +34,7 @@ interface OrihourCanvasProps {
   transferOrigin: THREE.Vector3;
   cameraFocus: CameraFocusTarget;
   isEntryMode?: boolean;
+  paused?: boolean;
   hourDecimal: number;
   isLiveTime: boolean;
   weather: WeatherType;
@@ -460,6 +461,7 @@ function SceneContents(props: OrihourCanvasProps) {
 export default function OrihourCanvas(props: OrihourCanvasProps) {
   return (
     <Canvas
+      frameloop={props.paused ? 'never' : 'always'}
       shadows="variance"
       dpr={[1, 1.35]}
       camera={{ position: CAMERA_RIG.ENTRY.pos, fov: 46, near: 0.1, far: 120 }}

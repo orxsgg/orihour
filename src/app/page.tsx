@@ -74,15 +74,26 @@ export default function OrihourHomePage() {
   const [curtainMounted, setCurtainMounted] = useState(true);
   const [hasEntered, setHasEntered] = useState(false);
 
-  // Clean full-bleed cross-dissolve + gentle inner settle states
+  // Clean full-bleed cross-dissolve + pause WebGL when Lo-Fi covers 100% viewport
   const [lofiMode, setLofiMode] = useState(false);
   const [lofiOverlayShown, setLofiOverlayShown] = useState(false);
   const [lofiVisible, setLofiVisible] = useState(false);
+  const [lofiCanvasPaused, setLofiCanvasPaused] = useState(false);
   const [lofiSource, setLofiSource] = useState<'ENTRY' | 'ROOM'>('ENTRY');
   const lofiRaf1Ref = useRef<number | null>(null);
   const lofiRaf2Ref = useRef<number | null>(null);
+  const lofiPauseCanvasTimerRef = useRef<number | null>(null);
   const lofiCloseTimerRef = useRef<number | null>(null);
   const lofiStopAudioTimerRef = useRef<number | null>(null);
+
+  // Snapshot vinyl & track awal saat membuka Lo-Fi dari Entry Card agar ruangan 3D tidak ikut berubah
+  const entryPlatterSnapshotRef = useRef<{
+    vinyl: VinylRecord | null;
+    track: TrackItem | null;
+  } | null>(null);
+
+  // Session ID untuk memblokir callback onProgress / onEnded sisa saat lagu dihentikan
+  const playbackSessionRef = useRef(0);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
 
@@ -127,12 +138,16 @@ export default function OrihourHomePage() {
   const hasManualWeather = useRef(false);
   const weatherRef = useRef<WeatherType>('CLEAR');
   const lofiModeRef = useRef(false);
+  const activeVinylRef = useRef<VinylRecord | null>(activeVinyl);
+  const activeTrackRef = useRef<TrackItem | null>(activeTrack);
   const startPlaybackRef = useRef<
     ((vinyl: VinylRecord, trackOverride?: TrackItem | null) => void) | null
   >(null);
 
   weatherRef.current = weather;
   lofiModeRef.current = lofiMode;
+  activeVinylRef.current = activeVinyl;
+  activeTrackRef.current = activeTrack;
 
   const [isLiveTime, setIsLiveTime] = useState(true);
   const [hourDecimal, setHourDecimal] = useState<number>(12.0);
@@ -180,6 +195,10 @@ export default function OrihourHomePage() {
       window.cancelAnimationFrame(lofiRaf2Ref.current);
       lofiRaf2Ref.current = null;
     }
+    if (lofiPauseCanvasTimerRef.current !== null) {
+      window.clearTimeout(lofiPauseCanvasTimerRef.current);
+      lofiPauseCanvasTimerRef.current = null;
+    }
   }, []);
 
   const cancelPendingLofiAudioStop = useCallback(() => {
@@ -198,6 +217,15 @@ export default function OrihourHomePage() {
       cancelPendingLofiOpen();
       cancelPendingLofiAudioStop();
 
+      if (source === 'ENTRY') {
+        entryPlatterSnapshotRef.current = {
+          vinyl: activeVinylRef.current,
+          track: activeTrackRef.current,
+        };
+      } else {
+        entryPlatterSnapshotRef.current = null;
+      }
+
       setLofiSource(source);
       setLofiMode(true);
       setLofiOverlayShown(true);
@@ -207,6 +235,12 @@ export default function OrihourHomePage() {
         lofiRaf2Ref.current = window.requestAnimationFrame(() => {
           lofiRaf2Ref.current = null;
           setLofiVisible(true);
+          // Begitu overlay Lo-Fi solid menutup 100% layar, jeda render loop 3D WebGL
+          // agar CPU/GPU bebas penuh untuk animasi marquee & logo Disc3 60fps
+          lofiPauseCanvasTimerRef.current = window.setTimeout(() => {
+            setLofiCanvasPaused(true);
+            lofiPauseCanvasTimerRef.current = null;
+          }, 360);
         });
       });
     },
@@ -215,19 +249,32 @@ export default function OrihourHomePage() {
 
   const closeLofi = useCallback(() => {
     cancelPendingLofiOpen();
+    // Langsung aktifkan kembali render 3D sebelum overlay Lo-Fi mulai memudar
+    setLofiCanvasPaused(false);
     setLofiVisible(false);
     setLofiMode(false);
 
     if (lofiSource === 'ENTRY') {
-      // Hentikan putaran piringan & fade-out singkat sebelum mematikan audio total saat kembali ke Welcome
+      // Blokir total callback progress sisa selama fase fade-out 220ms
+      playbackSessionRef.current += 1;
       setIsPlaying(false);
       setProgressRatio(0);
+      setPreviousVinyl(null);
+
+      // Kembalikan vinyl & track piringan 3D ke kondisi semula sebelum masuk Lo-Fi dari Welcome
+      if (entryPlatterSnapshotRef.current) {
+        setActiveVinyl(entryPlatterSnapshotRef.current.vinyl);
+        setActiveTrack(entryPlatterSnapshotRef.current.track);
+        entryPlatterSnapshotRef.current = null;
+      }
+
       audioEngine.setSoundEnabled(false);
       cancelPendingLofiAudioStop();
       lofiStopAudioTimerRef.current = window.setTimeout(() => {
         audioEngine.stopRecord();
+        setProgressRatio(0);
         lofiStopAudioTimerRef.current = null;
-      }, 240);
+      }, 220);
 
       setHasEntered(false);
       setCameraFocus('ENTRY');
@@ -309,6 +356,7 @@ export default function OrihourHomePage() {
         setLofiMode(true);
         setLofiOverlayShown(true);
         setLofiVisible(true);
+        setLofiCanvasPaused(true);
         setDataReady(true);
         setSceneReady(true);
       }
@@ -318,6 +366,7 @@ export default function OrihourHomePage() {
       setLofiMode(true);
       setLofiOverlayShown(true);
       setLofiVisible(true);
+      setLofiCanvasPaused(true);
       setDataReady(true);
       setSceneReady(true);
     }
@@ -517,13 +566,23 @@ export default function OrihourHomePage() {
         trackOverride !== undefined ? trackOverride : resolveDefaultTrack(vinyl);
       setActiveTrack(resolvedTrack);
 
+      const sessionId = ++playbackSessionRef.current;
+      let lastProgressUpdateAt = 0;
+
       audioEngine.triggerNeedleDrop();
       setIsPlaying(true);
       setProgressRatio(0);
       audioEngine.playRecord(
         vinyl,
-        (ratio) => setProgressRatio(ratio),
+        (ratio) => {
+          if (playbackSessionRef.current !== sessionId) return;
+          const now = performance.now();
+          if (ratio > 0 && ratio < 0.995 && now - lastProgressUpdateAt < 120) return;
+          lastProgressUpdateAt = now;
+          setProgressRatio(ratio);
+        },
         () => {
+          if (playbackSessionRef.current !== sessionId) return;
           if (hasMultipleTracks(vinyl) && resolvedTrack) {
             const tracks = vinyl.tracks || [];
             const currentIdx = tracks.findIndex((t) => t.id === resolvedTrack.id);
@@ -531,6 +590,7 @@ export default function OrihourHomePage() {
               const nextTrack = tracks[currentIdx + 1];
               setProgressRatio(0);
               window.setTimeout(() => {
+                if (playbackSessionRef.current !== sessionId) return;
                 startPlaybackRef.current?.(vinyl, nextTrack);
               }, 180);
               return;
@@ -580,6 +640,7 @@ export default function OrihourHomePage() {
         return;
       }
 
+      playbackSessionRef.current += 1;
       audioEngine.stopRecord();
       setIsPlaying(false);
       setProgressRatio(0);
@@ -653,6 +714,7 @@ export default function OrihourHomePage() {
 
       cancelPendingLofiAudioStop();
       audioEngine.unlockAndInit(soundEnabled);
+      audioEngine.setSoundEnabled(soundEnabled);
       const currentIdx = activeTrack
         ? tracks.findIndex((t) => t.id === activeTrack.id)
         : 0;
@@ -682,6 +744,7 @@ export default function OrihourHomePage() {
       } else {
         cancelPendingLofiAudioStop();
         audioEngine.unlockAndInit(soundEnabled);
+        audioEngine.setSoundEnabled(soundEnabled);
         startTurntablePlayback(activeVinyl, activeTrack);
         window.setTimeout(() => audioEngine.seekToRatio(clamped), 80);
       }
@@ -716,12 +779,14 @@ export default function OrihourHomePage() {
       }
 
       if (isPlaying) {
+        playbackSessionRef.current += 1;
         audioEngine.stopRecord();
         setIsPlaying(false);
         setProgressRatio(0);
       }
 
       audioEngine.unlockAndInit(soundEnabled);
+      audioEngine.setSoundEnabled(soundEnabled);
       setCardSubTrack(targetSub);
       setCardPlayingKey(targetKey);
       setIsCardPlaying(true);
@@ -781,20 +846,43 @@ export default function OrihourHomePage() {
   }, []);
 
   const handleEnterRoom = (withSound: boolean) => {
+    playbackSessionRef.current += 1;
     if (lofiStopAudioTimerRef.current !== null) {
       cancelPendingLofiAudioStop();
-      audioEngine.stopRecord();
     }
+    audioEngine.stopRecord();
+    setIsPlaying(false);
+    setProgressRatio(0);
+    setLofiCanvasPaused(false);
     setSoundEnabled(withSound);
     audioEngine.unlockAndInit(withSound);
+    audioEngine.setSoundEnabled(withSound);
     audioEngine.syncWeatherAmbience(weather);
     setHasEntered(true);
     setCameraFocus('DESK');
   };
 
+  const handleLofiSelectAndPlay = useCallback(
+    (v: VinylRecord, subTrack?: TrackItem | null) => {
+      cancelPendingLofiAudioStop();
+      audioEngine.unlockAndInit(soundEnabled);
+      audioEngine.setSoundEnabled(soundEnabled);
+      handleSelectVinyl(v, undefined, subTrack);
+    },
+    [cancelPendingLofiAudioStop, soundEnabled, handleSelectVinyl]
+  );
+
+  const handleLofiPrevTrack = useCallback(() => {
+    handleStepActiveTrack(-1);
+  }, [handleStepActiveTrack]);
+
+  const handleLofiNextTrack = useCallback(() => {
+    handleStepActiveTrack(1);
+  }, [handleStepActiveTrack]);
+
   return (
     <main className="relative h-[100dvh] w-screen overflow-hidden bg-[#120E0B] select-none">
-      {/* Persistent 3D Canvas — Selalu full-bleed 100%, tanpa scale mengecil & tanpa pinggiran hitam */}
+      {/* Persistent 3D Canvas — Otomatis dijeda saat Lo-Fi menutupi 100% layar agar animasi Lo-Fi mulus 60fps */}
       <div className="fixed inset-0 z-0 h-[100dvh] w-screen">
         {dataReady && webglSupported && (
           <OrihourCanvas
@@ -810,6 +898,7 @@ export default function OrihourHomePage() {
             transferOrigin={transferOrigin}
             cameraFocus={cameraFocus}
             isEntryMode={!hasEntered}
+            paused={lofiCanvasPaused}
             hourDecimal={hourDecimal}
             isLiveTime={isLiveTime}
             weather={weather}
@@ -910,8 +999,8 @@ export default function OrihourHomePage() {
                 audioEngine.setSoundEnabled(next);
               }}
               onTogglePlay={handleTogglePlay}
-              onPrevTrack={() => handleStepActiveTrack(-1)}
-              onNextTrack={() => handleStepActiveTrack(1)}
+              onPrevTrack={handleLofiPrevTrack}
+              onNextTrack={handleLofiNextTrack}
               onSeekProgress={handleSeekTurntable}
               onToggleTimeScrubber={() => setShowTimeScrubber((prev) => !prev)}
               onScrubHour={(h) => {
@@ -992,7 +1081,7 @@ export default function OrihourHomePage() {
         </>
       )}
 
-      {/* Full-Bleed Lo-Fi Surface (z-[45]): Melapisi langsung di atas EntryGate/HUD yang tetap solid */}
+      {/* Full-Bleed Lo-Fi Surface (z-[45]): Melapisi langsung di atas EntryGate/HUD */}
       {dataReady && (
         <div
           aria-hidden={!lofiVisible}
@@ -1008,9 +1097,13 @@ export default function OrihourHomePage() {
           }}
         >
           <div
-            className="h-full w-full will-change-transform"
+            className={`h-full w-full ${lofiCanvasPaused ? '' : 'will-change-transform'}`}
             style={{
-              transform: lofiVisible ? 'translate3d(0, 0, 0)' : 'translate3d(0, 12px, 0)',
+              transform: lofiCanvasPaused
+                ? undefined
+                : lofiVisible
+                ? 'translate3d(0, 0, 0)'
+                : 'translate3d(0, 12px, 0)',
               transition: lofiVisible
                 ? `transform 380ms ${SETTLE_EASE}`
                 : `transform 260ms ${SMOOTH_EASE}`,
@@ -1025,13 +1118,9 @@ export default function OrihourHomePage() {
               isPlaying={isPlaying}
               progressRatio={progressRatio}
               returnTarget={lofiSource}
-              onSelectAndPlay={(v, subTrack) => {
-                cancelPendingLofiAudioStop();
-                audioEngine.unlockAndInit(soundEnabled);
-                handleSelectVinyl(v, undefined, subTrack);
-              }}
-              onPrevTrack={() => handleStepActiveTrack(-1)}
-              onNextTrack={() => handleStepActiveTrack(1)}
+              onSelectAndPlay={handleLofiSelectAndPlay}
+              onPrevTrack={handleLofiPrevTrack}
+              onNextTrack={handleLofiNextTrack}
               onSeekProgress={handleSeekTurntable}
               onReturnTo3D={closeLofi}
             />
