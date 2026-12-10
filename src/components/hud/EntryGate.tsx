@@ -15,6 +15,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { WeatherType } from '@/types/orihour';
+import MarqueeText from '@/components/ui/MarqueeText';
 
 interface EntryGateProps {
   visible: boolean;
@@ -57,6 +58,12 @@ export default function EntryGate({
       : weather === 'BREEZY'
       ? Wind
       : Sun;
+
+  const featuredLabel = featuredTitle
+    ? `${featuredTitle}${featuredArtist ? ` — ${featuredArtist}` : ''}`
+    : 'Turntable is resting — pick a vinyl from the rack inside.';
+
+  const audioSubtitle = 'Vinyl music, needle crackle & window ambience';
 
   return (
     <div
@@ -102,23 +109,31 @@ export default function EntryGate({
               {featuredTitle ? 'ON PLATTER' : 'EMPTY PLATTER'} · {vinylCount} ITEMS ·{' '}
               {phaseLabel.toUpperCase()}
             </p>
-            <p className="mt-1 truncate text-xs text-[#FAF5EC]/90">
-              {featuredTitle
-                ? `${featuredTitle}${featuredArtist ? ` — ${featuredArtist}` : ''}`
-                : 'Turntable is resting — pick a vinyl from the rack inside.'}
-            </p>
+            <div className="mt-1">
+              <MarqueeText
+                measureKey={featuredLabel}
+                className="text-xs text-[#FAF5EC]/90"
+              >
+                {featuredLabel}
+              </MarqueeText>
+            </div>
           </div>
 
-          {/* Sound Preference Toggle — Single-line clean subtitle */}
+          {/* Sound Preference Toggle — Single-line Marquee Subtitle */}
           <div className="mt-3 flex items-center justify-between gap-2.5 rounded-2xl border border-[#FAF5EC]/14 bg-[#FAF5EC]/5 px-3.5 py-2.5">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 overflow-hidden">
               <p className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-[#FAF5EC]">
                 <Headphones className="h-3.5 w-3.5 shrink-0 text-[#D4AA63]" />
                 <span>Room Audio &amp; Turntable</span>
               </p>
-              <p className="mt-0.5 truncate text-[10.5px] text-[#D9C9B2]/75">
-                Vinyl music, needle crackle &amp; window ambience
-              </p>
+              <div className="mt-0.5">
+                <MarqueeText
+                  measureKey={audioSubtitle}
+                  className="text-[10.5px] text-[#D9C9B2]/75"
+                >
+                  {audioSubtitle}
+                </MarqueeText>
+              </div>
             </div>
 
             <button
