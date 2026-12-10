@@ -149,6 +149,7 @@ function SkyDome({ atmosphere }: { atmosphere: AtmosphereState }) {
 // Natural Circular Twinkling Starfield
 function Starfield({ opacity }: { opacity: number }) {
   const matRef = useRef<THREE.ShaderMaterial>(null);
+  const elapsedRef = useRef(0);
 
   const geo = useMemo(() => {
     const count = 340;
@@ -199,9 +200,10 @@ function Starfield({ opacity }: { opacity: number }) {
     []
   );
 
-  useFrame(({ clock }) => {
+  useFrame((_, delta) => {
     if (!matRef.current) return;
-    matRef.current.uniforms.uTime.value = clock.getElapsedTime();
+    elapsedRef.current += Math.min(delta, 0.05);
+    matRef.current.uniforms.uTime.value = elapsedRef.current;
     matRef.current.uniforms.uOpacity.value = opacity;
   });
 
@@ -372,6 +374,7 @@ function NaturalMeadowTree({
   const crownRef = useRef<THREE.Group>(null);
   const foliageMeshRef = useRef<THREE.InstancedMesh>(null);
   const foliageMatRef = useRef<THREE.ShaderMaterial>(null);
+  const treeElapsedRef = useRef(0);
   const baseY = useMemo(() => getTerrainHeight(x, z) - 0.1, [x, z]);
 
   const { trunkGeo, branches, foliageGeo, clusterMatrices } = useMemo(() => {
@@ -571,8 +574,9 @@ function NaturalMeadowTree({
     mesh.instanceMatrix.needsUpdate = true;
   }, [clusterMatrices]);
 
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
+  useFrame((_, delta) => {
+    treeElapsedRef.current += Math.min(delta, 0.05);
+    const t = treeElapsedRef.current;
 
     if (crownRef.current) {
       const sway = weather === 'BREEZY' ? 0.022 : weather === 'RAIN' ? 0.014 : 0.0055;
@@ -591,7 +595,6 @@ function NaturalMeadowTree({
       u.uSunDir.value.set(lx, ly, lz).normalize();
       u.uSunColor.value.set(atmosphere.sunColor);
 
-      // Match OrihourCanvas directionalLight (sunIntensity * 0.68) & hemisphereLight (hemiIntensity * 0.92)
       u.uSunIntensity.value = atmosphere.sunIntensity * 0.68;
       u.uHemiSky.value.set(atmosphere.roomFillColor);
       u.uHemiGround.value.set(atmosphere.hemiGround);
@@ -609,7 +612,7 @@ function NaturalMeadowTree({
         <meshBasicMaterial map={shadowTex} transparent opacity={0.4} depthWrite={false} />
       </mesh>
 
-      {/* Natural Weathered Bark Trunk (Balanced albedo tint so backlit trunk never turns pitch black!) */}
+      {/* Natural Weathered Bark Trunk */}
       <mesh geometry={trunkGeo}>
         <meshStandardMaterial
           map={bark.map}
@@ -621,7 +624,7 @@ function NaturalMeadowTree({
         />
       </mesh>
 
-      {/* Supporting Boughs Matching Trunk Tone */}
+      {/* Supporting Boughs */}
       {branches.map((bGeo, idx) => (
         <mesh key={idx} geometry={bGeo}>
           <meshStandardMaterial
@@ -664,6 +667,7 @@ function InstancedMeadowGrass({
   groundTint: string;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
+  const grassElapsedRef = useRef(0);
   const count = 1600;
 
   const tuftGeo = useMemo(() => {
@@ -771,10 +775,11 @@ function InstancedMeadowGrass({
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }, [tufts, dummy]);
 
-  useFrame(({ clock }) => {
+  useFrame((_, delta) => {
     const mesh = meshRef.current;
     if (!mesh) return;
-    const elapsed = clock.getElapsedTime();
+    grassElapsedRef.current += Math.min(delta, 0.05);
+    const elapsed = grassElapsedRef.current;
     const swayAmp = weather === 'BREEZY' ? 0.19 : weather === 'RAIN' ? 0.12 : 0.06;
     const swaySpeed = weather === 'BREEZY' ? 2.6 : weather === 'RAIN' ? 1.85 : 1.1;
 
@@ -810,6 +815,7 @@ function InstancedMeadowGrass({
 // 1. Morning / Daytime Sky: Sculpted Curved-Wing Gliding Birds
 function SoaringBirds({ active }: { active: boolean }) {
   const flockRef = useRef<THREE.Group>(null);
+  const birdElapsedRef = useRef(0);
   const flight = useRef({ x: -24, activeNow: false });
 
   const { leftWingGeo, rightWingGeo } = useMemo(() => {
@@ -840,9 +846,10 @@ function SoaringBirds({ active }: { active: boolean }) {
     []
   );
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_, delta) => {
     if (!flockRef.current) return;
     const dt = Math.min(delta, 0.05);
+    birdElapsedRef.current += dt;
     const f = flight.current;
 
     if (active && !f.activeNow) {
@@ -864,7 +871,7 @@ function SoaringBirds({ active }: { active: boolean }) {
     flockRef.current.visible = f.activeNow;
     if (!f.activeNow) return;
 
-    const t = clock.getElapsedTime();
+    const t = birdElapsedRef.current;
     const y = 7.6 + Math.sin(t * 0.42) * 0.65;
     flockRef.current.position.set(f.x, y, -32);
 
@@ -921,6 +928,7 @@ function DriftingWindLeaves({
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const matRef = useRef<THREE.MeshStandardMaterial>(null);
   const fadeRef = useRef(active ? 1 : 0);
+  const leafElapsedRef = useRef(0);
   const count = 34;
 
   const leaves = useMemo(() => {
@@ -955,8 +963,9 @@ function DriftingWindLeaves({
 
   const dummy = useMemo(() => new THREE.Object3D(), []);
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
+    leafElapsedRef.current += dt;
     const targetFade = active ? 1 : 0;
     fadeRef.current += (targetFade - fadeRef.current) * Math.min(1, dt * 1.8);
 
@@ -969,7 +978,7 @@ function DriftingWindLeaves({
       matRef.current.opacity = fadeRef.current * 0.88;
     }
 
-    const t = clock.getElapsedTime();
+    const t = leafElapsedRef.current;
     const speedMult = breezy ? 1.85 : 1.0;
 
     for (let i = 0; i < count; i++) {
@@ -1019,6 +1028,7 @@ function NightFireflies({ active }: { active: boolean }) {
   const matRef = useRef<THREE.ShaderMaterial>(null);
   const pointsRef = useRef<THREE.Points>(null);
   const fadeRef = useRef(active ? 1 : 0);
+  const fireflyElapsedRef = useRef(0);
   const count = 42;
 
   const geo = useMemo(() => {
@@ -1052,8 +1062,9 @@ function NightFireflies({ active }: { active: boolean }) {
     []
   );
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
+    fireflyElapsedRef.current += dt;
     const target = active ? 1 : 0;
     fadeRef.current += (target - fadeRef.current) * Math.min(1, dt * 1.8);
 
@@ -1062,7 +1073,7 @@ function NightFireflies({ active }: { active: boolean }) {
     }
     if (!matRef.current || fadeRef.current <= 0.01) return;
 
-    matRef.current.uniforms.uTime.value = clock.getElapsedTime();
+    matRef.current.uniforms.uTime.value = fireflyElapsedRef.current;
     matRef.current.uniforms.uFade.value = fadeRef.current;
   });
 
@@ -1255,6 +1266,86 @@ function OutdoorRainStreaks({ active }: { active: boolean }) {
   );
 }
 
+// Delicate Instanced Meadow Wildflower Blossoms Swaying with the Grass
+function InstancedWildflowers({ weather, isNight }: { weather: WeatherType; isNight: boolean }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const elapsedRef = useRef(0);
+  const count = 110;
+
+  const items = useMemo(() => {
+    const palette = [
+      new THREE.Color('#FFF8E4'),
+      new THREE.Color('#F5D76E'),
+      new THREE.Color('#E8DCF8'),
+      new THREE.Color('#F7E8C8'),
+    ];
+    return Array.from({ length: count }, (_, i) => {
+      const r1 = hash01(i * 2.71 + 0.9);
+      const r2 = hash01(i * 4.13 + 1.7);
+      const r3 = hash01(i * 6.59 + 3.1);
+      const zNorm = Math.pow(r2, 1.35);
+      const z = -3.4 - zNorm * 14.5;
+      const spreadX = 5.4 + zNorm * 9.5;
+      const x = -0.15 + (r1 - 0.5) * 2 * spreadX;
+      const y = getTerrainHeight(x, z) + 0.24 + r3 * 0.16;
+      return {
+        x,
+        y,
+        z,
+        sc: 0.026 + r3 * 0.018,
+        phase: x * 0.42 + z * 0.35,
+        color: palette[i % palette.length],
+      };
+    });
+  }, []);
+
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+
+  useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    items.forEach((it, i) => {
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.scale.set(it.sc, it.sc * 0.68, it.sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, it.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [items, dummy]);
+
+  useFrame((_, delta) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    elapsedRef.current += Math.min(delta, 0.05);
+    const t = elapsedRef.current;
+    const swayAmp = weather === 'BREEZY' ? 0.08 : weather === 'RAIN' ? 0.05 : 0.025;
+    const swaySpeed = weather === 'BREEZY' ? 2.6 : weather === 'RAIN' ? 1.85 : 1.1;
+
+    for (let i = 0; i < count; i++) {
+      const it = items[i];
+      const wave = Math.sin(t * swaySpeed + it.phase);
+      dummy.position.set(it.x + wave * swayAmp, it.y, it.z);
+      dummy.scale.set(it.sc, it.sc * 0.68, it.sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, count]}>
+      <dodecahedronGeometry args={[1, 0]} />
+      <meshStandardMaterial
+        color={isNight ? '#7E8E9E' : '#FFFFFF'}
+        roughness={0.85}
+        metalness={0.0}
+      />
+    </instancedMesh>
+  );
+}
+
 export default function WindowWorld({
   atmosphere,
   weather,
@@ -1374,12 +1465,28 @@ export default function WindowWorld({
         />
       </mesh>
 
-      {/* 1,600 Dense Upward-Normal Meadow Grass Tufts Fused Seamlessly with the Ground */}
+      {/* 1,600 Dense Upward-Normal Meadow Grass Tufts + Delicate Swaying Wildflowers */}
       <InstancedMeadowGrass
         grassTex={grassTex}
         weather={weather}
         groundTint={landscapeTint}
       />
+      <InstancedWildflowers weather={weather} isNight={atmosphere.isNightHud} />
+
+      {/* Architectural Exterior Limestone Window Sill Ledge & Drip Edge Outside the Glass */}
+      <group position={[-0.15, 1.545, -1.78]}>
+        <mesh receiveShadow>
+          <boxGeometry args={[3.32, 0.075, 0.34]} />
+          <meshStandardMaterial
+            color={weather === 'RAIN' ? '#6D6B67' : '#A69F93'}
+            roughness={weather === 'RAIN' ? 0.48 : 0.88}
+          />
+        </mesh>
+        <mesh position={[0, -0.052, 0.03]}>
+          <boxGeometry args={[3.22, 0.036, 0.24]} />
+          <meshStandardMaterial color="#7C766C" roughness={0.9} />
+        </mesh>
+      </group>
 
       {/* PBR-Matched Deciduous Framing Trees (Natural Olive Foliage & Cohesive Weathered Bark) */}
       <NaturalMeadowTree

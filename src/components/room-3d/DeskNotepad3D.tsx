@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { VinylRecord } from '@/types/orihour';
-import { createLeatherPbr, createNotepadTexture } from './textures';
+import { createLeatherPbr, createNotepadTexture, createPageEdgeTexture } from './textures';
 
 interface DeskNotepad3DProps {
   activeVinyl: VinylRecord | null;
@@ -14,30 +14,29 @@ interface DeskNotepad3DProps {
 }
 
 /**
- * Builds a gravity-draped satin silk bookmark ribbon with a classic swallowtail V-notch.
- * Emerges between the page layers, settles gently onto the walnut desktop, and naturally
- * bends downward 90 degrees over the front edge of the desk (local Z ≈ 0.353) under gravity.
+ * Builds a gravity-draped satin silk bookmark ribbon with a classic swallowtail V-notch
+ * that clears the rounded front bullnose molding of the desk cleanly without clipping.
  */
 function buildNaturalRibbonGeometry(): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(0.036, 0.0205, 0.24),   // Tucked cleanly between page layers
-      new THREE.Vector3(0.041, 0.0202, 0.262),  // Clears the archival page block edge
-      new THREE.Vector3(0.049, 0.0155, 0.278),  // Drops smoothly off the leather cover lip
-      new THREE.Vector3(0.059, 0.0042, 0.295),  // Settles down onto walnut desk surface
-      new THREE.Vector3(0.068, 0.0022, 0.324),  // Rests flat along the desktop
-      new THREE.Vector3(0.075, 0.0018, 0.348),  // Approaches the front desk edge (Z_world ≈ 0.40)
-      new THREE.Vector3(0.078, -0.0065, 0.362), // Bends smoothly over the front walnut edge
-      new THREE.Vector3(0.08, -0.028, 0.366),   // Hangs downward along gravity
-      new THREE.Vector3(0.079, -0.056, 0.365),  // Soft vertical drape below desk lip
-      new THREE.Vector3(0.077, -0.084, 0.364),  // Gravity-weighted swallowtail end
+      new THREE.Vector3(0.036, 0.0205, 0.24),
+      new THREE.Vector3(0.042, 0.02, 0.265),
+      new THREE.Vector3(0.05, 0.0145, 0.285),
+      new THREE.Vector3(0.06, 0.004, 0.308),
+      new THREE.Vector3(0.07, 0.0028, 0.342),
+      new THREE.Vector3(0.076, 0.0025, 0.362),
+      new THREE.Vector3(0.079, -0.0045, 0.379),
+      new THREE.Vector3(0.08, -0.024, 0.391),
+      new THREE.Vector3(0.08, -0.056, 0.393),
+      new THREE.Vector3(0.078, -0.088, 0.392),
     ],
     false,
     'centripetal',
     0.5
   );
 
-  const segments = 40;
+  const segments = 44;
   const halfWidth = 0.0115;
 
   const positions: number[] = [];
@@ -49,7 +48,6 @@ function buildNaturalRibbonGeometry(): THREE.BufferGeometry {
     const p = curve.getPoint(u);
     const tan = curve.getTangent(u).normalize();
 
-    // Gram-Schmidt orthogonalization against local +X keeps ribbon flat across horizontal AND vertical drape
     const baseRight = new THREE.Vector3(1, 0, -0.06).normalize();
     const right = baseRight
       .clone()
@@ -60,15 +58,20 @@ function buildNaturalRibbonGeometry(): THREE.BufferGeometry {
     const centerPt = p.clone();
     const rightPt = p.clone().addScaledVector(right, halfWidth);
 
-    // Classic V-notched swallowtail cut at the hanging tip
     if (i === segments) {
       centerPt.addScaledVector(tan, -0.013);
     }
 
     positions.push(
-      leftPt.x, leftPt.y, leftPt.z,
-      centerPt.x, centerPt.y, centerPt.z,
-      rightPt.x, rightPt.y, rightPt.z
+      leftPt.x,
+      leftPt.y,
+      leftPt.z,
+      centerPt.x,
+      centerPt.y,
+      centerPt.z,
+      rightPt.x,
+      rightPt.y,
+      rightPt.z
     );
     uvs.push(0, u, 0.5, u, 1, u);
 
@@ -90,6 +93,24 @@ function buildNaturalRibbonGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/**
+ * Builds an organically arched archival top sheet that dips gently into the left binding spine,
+ * crowns subtly over the page block, and settles flat toward the fore-edge.
+ */
+function buildArchedPageGeometry(width: number, height: number): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 24, 1);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const u = (pos.getX(i) + width * 0.5) / width;
+    const gutterDip = -Math.exp(-u * 11.0) * 0.0024;
+    const crown = Math.sin(Math.min(1, u * 1.15) * Math.PI) * 0.0014;
+    pos.setY(i, gutterDip + crown);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export default function DeskNotepad3D({
   activeVinyl,
   isPlaying,
@@ -107,8 +128,9 @@ export default function DeskNotepad3D({
   useEffect(() => () => pageTexture.dispose(), [pageTexture]);
 
   const leather = useMemo(() => createLeatherPbr(), []);
+  const pageEdgeTex = useMemo(() => createPageEdgeTexture(), []);
 
-  const { coverGeo, ribbonGeo } = useMemo(() => {
+  const { coverGeo, ribbonGeo, topPageGeo, penNibGeo } = useMemo(() => {
     const w = 0.43;
     const h = 0.55;
     const r = 0.016;
@@ -129,20 +151,41 @@ export default function DeskNotepad3D({
       bevelEnabled: true,
       bevelThickness: 0.0022,
       bevelSize: 0.0022,
-      bevelSegments: 3,
-      curveSegments: 12,
+      bevelSegments: 4,
+      curveSegments: 14,
     });
     cGeo.rotateX(-Math.PI / 2);
 
-    return { coverGeo: cGeo, ribbonGeo: buildNaturalRibbonGeometry() };
+    const nibShape = new THREE.Shape();
+    nibShape.moveTo(-0.0038, 0);
+    nibShape.lineTo(0.0038, 0);
+    nibShape.lineTo(0.0046, 0.011);
+    nibShape.lineTo(0.0005, 0.031);
+    nibShape.lineTo(-0.0005, 0.031);
+    nibShape.lineTo(-0.0046, 0.011);
+    nibShape.closePath();
+    const nGeo = new THREE.ExtrudeGeometry(nibShape, {
+      depth: 0.0008,
+      bevelEnabled: false,
+    });
+    nGeo.rotateX(-Math.PI / 2);
+
+    return {
+      coverGeo: cGeo,
+      ribbonGeo: buildNaturalRibbonGeometry(),
+      topPageGeo: buildArchedPageGeometry(0.394, 0.514),
+      penNibGeo: nGeo,
+    };
   }, []);
 
   useEffect(() => {
     return () => {
       coverGeo.dispose();
       ribbonGeo.dispose();
+      topPageGeo.dispose();
+      penNibGeo.dispose();
     };
-  }, [coverGeo, ribbonGeo]);
+  }, [coverGeo, ribbonGeo, topPageGeo, penNibGeo]);
 
   useFrame((_, delta) => {
     if (!groupRef.current) return;
@@ -176,116 +219,175 @@ export default function DeskNotepad3D({
         onHoverLabel(null);
       }}
     >
-      {/* Hardcover Deep Burgundy Pebbled Leather Back Board */}
+      {/* Hardcover Deep Burgundy Fine-Grain Leather Back Board */}
       <mesh geometry={coverGeo} position={[0, 0.0022, 0]} castShadow receiveShadow>
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           map={leather.map}
           bumpMap={leather.bumpMap}
-          bumpScale={0.003}
+          bumpScale={0.0014}
           roughnessMap={leather.roughnessMap}
           color="#5C1826"
-          roughness={0.64}
+          roughness={0.56}
+          clearcoat={0.16}
+          clearcoatRoughness={0.42}
         />
       </mesh>
 
-      {/* Rounded Leather Book Spine along Left Edge with Antique Brass Bands */}
+      {/* Rounded Leather Book Spine with Raised Binding Hubs & Antique Brass Bands */}
       <mesh position={[-0.214, 0.017, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.017, 0.017, 0.548, 14]} />
-        <meshStandardMaterial
+        <cylinderGeometry args={[0.017, 0.017, 0.548, 18]} />
+        <meshPhysicalMaterial
           map={leather.map}
           bumpMap={leather.bumpMap}
-          bumpScale={0.003}
+          bumpScale={0.0013}
+          roughnessMap={leather.roughnessMap}
           color="#4E1420"
-          roughness={0.62}
+          roughness={0.54}
+          clearcoat={0.18}
         />
       </mesh>
-      {[-0.2, 0.0, 0.2].map((bz, idx) => (
+      {[-0.2, -0.07, 0.07, 0.2].map((bz, idx) => (
         <mesh key={idx} position={[-0.214, 0.017, bz]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0176, 0.0176, 0.01, 14]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.3} metalness={0.86} />
+          <cylinderGeometry args={[0.018, 0.018, 0.009, 18]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
         </mesh>
       ))}
 
-      {/* Lower Half of Cream Archival Page Block */}
+      {/* Lower Half of Stacked Cream Archival Page Block */}
       <mesh position={[0.004, 0.0155, 0]} castShadow receiveShadow>
         <boxGeometry args={[0.398, 0.009, 0.518]} />
-        <meshStandardMaterial color="#E0D5C2" roughness={0.92} />
+        <meshStandardMaterial
+          map={pageEdgeTex}
+          bumpMap={pageEdgeTex}
+          bumpScale={0.0008}
+          color="#E4D9C6"
+          roughness={0.9}
+        />
       </mesh>
 
-      {/* Upper Half of Cream Archival Page Block resting over the tucked bookmark */}
+      {/* Upper Half of Stacked Cream Archival Page Block */}
       <mesh position={[0.004, 0.0255, 0]} castShadow receiveShadow>
         <boxGeometry args={[0.398, 0.009, 0.518]} />
-        <meshStandardMaterial color="#E8DFCE" roughness={0.9} />
+        <meshStandardMaterial
+          map={pageEdgeTex}
+          bumpMap={pageEdgeTex}
+          bumpScale={0.0008}
+          color="#ECE3D2"
+          roughness={0.88}
+        />
       </mesh>
 
       {/* Subtle Secondary Offset Sheet Layer */}
-      <mesh position={[0.006, 0.0303, 0.001]} rotation={[0, 0.005, 0]} receiveShadow>
+      <mesh position={[0.006, 0.0303, 0.001]} rotation={[0, 0.004, 0]} receiveShadow>
         <boxGeometry args={[0.396, 0.0014, 0.516]} />
-        <meshStandardMaterial color="#EFE7D8" roughness={0.92} />
+        <meshStandardMaterial color="#F1E9DA" roughness={0.9} />
       </mesh>
 
-      {/* Top Printed Archival Stationery Page */}
-      <mesh
-        position={[0.005, 0.0314, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-      >
-        <planeGeometry args={[0.394, 0.514]} />
+      {/* Organically Arched Top Printed Archival Stationery Page */}
+      <mesh geometry={topPageGeo} position={[0.005, 0.0315, 0]} receiveShadow>
         <meshStandardMaterial
           map={pageTexture}
-          roughness={0.86}
+          roughness={0.84}
           metalness={0.0}
           polygonOffset
           polygonOffsetFactor={-1}
         />
       </mesh>
 
-      {/* Gravity-Draped Burgundy Silk Ribbon Bookmark */}
+      {/* Gravity-Draped Woven Burgundy Silk Ribbon Bookmark Clearing the Desk Bullnose */}
       <mesh geometry={ribbonGeo} castShadow receiveShadow>
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color="#7C1E30"
-          roughness={0.56}
-          metalness={0.08}
+          roughness={0.44}
+          metalness={0.06}
+          clearcoat={0.22}
+          clearcoatRoughness={0.38}
+          sheen={0.65}
+          sheenRoughness={0.35}
+          sheenColor="#D46A7E"
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      {/* Brass Corner Protectors on Right Corners of Leather Hardcover */}
+      {/* Mitred Folded Brass Corner Protectors + Micro Rivets */}
       {[
         [0.206, 0.264],
         [0.206, -0.264],
       ].map(([cx, cz], idx) => (
-        <mesh key={idx} position={[cx, 0.007, cz]}>
-          <boxGeometry args={[0.022, 0.013, 0.022]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.88} />
-        </mesh>
+        <group key={idx} position={[cx, 0.007, cz]}>
+          <mesh>
+            <boxGeometry args={[0.024, 0.0135, 0.024]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+          </mesh>
+          <mesh position={[-0.004, 0.0072, cz > 0 ? -0.004 : 0.004]}>
+            <cylinderGeometry args={[0.0018, 0.0018, 0.001, 10]} />
+            <meshStandardMaterial color="#E6C27A" roughness={0.2} metalness={0.94} />
+          </mesh>
+        </group>
       ))}
 
-      {/* Burgundy Lacquer & Brushed-Brass Fountain Pen Resting Beside the Journal */}
+      {/* Luxury Urushi Burgundy-Lacquer & 18k-Gold Fountain Pen */}
       <group position={[0.275, 0.011, 0.04]} rotation={[0, 0.16, 0]}>
         <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.0085, 0.0075, 0.25, 14]} />
-          <meshStandardMaterial color="#5E1725" roughness={0.26} metalness={0.25} />
+          <cylinderGeometry args={[0.0086, 0.0074, 0.246, 20]} />
+          <meshPhysicalMaterial
+            color="#5A1523"
+            roughness={0.16}
+            metalness={0.12}
+            clearcoat={0.92}
+            clearcoatRoughness={0.08}
+          />
         </mesh>
-        <mesh position={[0, 0, -0.025]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0092, 0.0092, 0.014, 14]} />
-          <meshStandardMaterial color="#D4AA63" roughness={0.22} metalness={0.92} />
+        <mesh position={[0, 0, 0.124]}>
+          <sphereGeometry args={[0.0074, 16, 16]} />
+          <meshPhysicalMaterial color="#5A1523" roughness={0.16} clearcoat={0.92} />
         </mesh>
         <mesh position={[0, 0, 0.13]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0075, 0.0055, 0.014, 12]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.25} metalness={0.9} />
+          <cylinderGeometry args={[0.0052, 0.0052, 0.005, 14]} />
+          <meshStandardMaterial color="#DFBA74" roughness={0.2} metalness={0.94} />
         </mesh>
-        <mesh position={[0, 0, -0.14]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.0052, 0.0082, 0.034, 12]} />
-          <meshStandardMaterial color="#1B1715" roughness={0.45} metalness={0.3} />
+
+        {[-0.031, -0.024, -0.018].map((rz, rIdx) => (
+          <mesh key={rIdx} position={[0, 0, rz]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry
+              args={[0.0091, 0.0091, rIdx === 1 ? 0.0065 : 0.0022, 20]}
+            />
+            <meshStandardMaterial color="#E0B86E" roughness={0.18} metalness={0.94} />
+          </mesh>
+        ))}
+
+        <mesh position={[0, 0, -0.138]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.0054, 0.008, 0.032, 16]} />
+          <meshPhysicalMaterial color="#181514" roughness={0.28} clearcoat={0.6} />
         </mesh>
-        <mesh position={[0, 0, -0.172]} rotation={[-Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.0048, 0.032, 10]} />
-          <meshStandardMaterial color="#DFBA74" roughness={0.2} metalness={0.95} />
+        <mesh position={[0, 0, -0.155]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.0053, 0.0056, 0.003, 16]} />
+          <meshStandardMaterial color="#E0B86E" roughness={0.2} metalness={0.94} />
         </mesh>
-        <mesh position={[0.0095, 0.004, 0.038]}>
-          <boxGeometry args={[0.0022, 0.0026, 0.092]} />
-          <meshStandardMaterial color="#D4AA63" roughness={0.24} metalness={0.92} />
+
+        <mesh geometry={penNibGeo} position={[0, 0.0012, -0.155]} castShadow>
+          <meshStandardMaterial color="#E8C57B" roughness={0.16} metalness={0.96} />
+        </mesh>
+        <mesh position={[0, -0.0008, -0.166]} rotation={[-Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.0038, 0.022, 10]} />
+          <meshStandardMaterial color="#151312" roughness={0.6} />
+        </mesh>
+        <mesh position={[0, 0.0022, -0.168]}>
+          <cylinderGeometry args={[0.0008, 0.0008, 0.0005, 8]} />
+          <meshBasicMaterial color="#181310" />
+        </mesh>
+
+        <mesh position={[0.0085, 0.0035, 0.114]}>
+          <boxGeometry args={[0.004, 0.003, 0.006]} />
+          <meshStandardMaterial color="#E0B86E" roughness={0.2} metalness={0.94} />
+        </mesh>
+        <mesh position={[0.0102, 0.0038, 0.068]}>
+          <boxGeometry args={[0.002, 0.0026, 0.092]} />
+          <meshStandardMaterial color="#E0B86E" roughness={0.2} metalness={0.94} />
+        </mesh>
+        <mesh position={[0.0096, 0.0038, 0.021]}>
+          <sphereGeometry args={[0.0024, 10, 10]} />
+          <meshStandardMaterial color="#E8C57B" roughness={0.18} metalness={0.95} />
         </mesh>
       </group>
     </group>

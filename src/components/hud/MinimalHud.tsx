@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play,
   Pause,
@@ -13,7 +13,9 @@ import {
   Library,
   Pin,
   ChevronRight,
+  Settings,
   Settings2,
+  ArrowLeft,
   X,
 } from 'lucide-react';
 import {
@@ -78,6 +80,36 @@ export default function MinimalHud(props: MinimalHudProps) {
   const [musicVol, setMusicVol] = useState(0.75);
   const [rainVol, setRainVol] = useState(0.35);
   const [crackleVol, setCrackleVol] = useState(0.22);
+
+  // Tutup Mixer secara aman via effect ketika time scrubber terbuka
+  useEffect(() => {
+    if (props.showTimeScrubber) {
+      setShowMixer(false);
+    }
+  }, [props.showTimeScrubber]);
+
+  const handleToggleTimeScrubber = () => {
+    props.onToggleTimeScrubber();
+  };
+
+  const handleToggleMixer = () => {
+    const next = !showMixer;
+    setShowMixer(next);
+    if (next && props.showTimeScrubber) {
+      props.onToggleTimeScrubber();
+    }
+  };
+
+  const handleToggleControls = () => {
+    const nextControlsOpen = !controlsOpen;
+    setControlsOpen(nextControlsOpen);
+    if (!nextControlsOpen) {
+      setShowMixer(false);
+      if (props.showTimeScrubber) {
+        props.onToggleTimeScrubber();
+      }
+    }
+  };
 
   const formattedTime = (() => {
     const mins = Math.floor((((props.hourDecimal % 24) + 24) % 24) * 60);
@@ -275,9 +307,9 @@ export default function MinimalHud(props: MinimalHudProps) {
         </div>
       )}
 
-      {/* Ambient Sound Mixer Popover — Left-anchored on Mobile, Right-anchored on Desktop */}
-      {showMixer && controlsOpen && (
-        <div className="fixed bottom-48 left-4 z-30 w-64 rounded-xl border border-[#E6C79C]/30 bg-[#1F140D]/92 p-4 text-[#FAF5EC] shadow-2xl backdrop-blur-xl md:right-6 md:bottom-16 md:left-auto">
+      {/* Ambient Sound Mixer Popover — Same Position as Time Scrubber (Mobile & Desktop) */}
+      {showMixer && (
+        <div className="fixed top-24 right-4 z-30 w-[calc(100vw-2rem)] max-w-72 rounded-xl border border-[#E6C79C]/30 bg-[#1F140D]/92 p-4 text-[#FAF5EC] shadow-2xl backdrop-blur-xl sm:top-16 sm:right-6">
           <div className="mb-3 flex items-center justify-between">
             <p className="font-mono text-[11px] font-semibold tracking-wider text-[#E6C79C]">
               AMBIENT MIXER
@@ -337,10 +369,10 @@ export default function MinimalHud(props: MinimalHudProps) {
       )}
 
       {/* Bottom Corner Micro-Controls */}
-      <footer className="pointer-events-none fixed right-0 bottom-0 left-0 z-20 flex flex-col-reverse items-start justify-between gap-2.5 px-4 py-3.5 sm:px-6 sm:py-4 md:flex-row md:items-end md:gap-3">
+      <footer className="pointer-events-none fixed right-0 bottom-0 left-0 z-20 flex flex-row items-end justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
         {/* Bottom-Left Player — Synced Pause & Scroll Marquee Pair */}
         {showTrackNav ? (
-          <div className="pointer-events-auto flex w-full max-w-[300px] flex-col gap-1.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[290px]">
+          <div className="pointer-events-auto flex min-w-0 flex-1 max-w-[300px] flex-col gap-1.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[290px] sm:flex-none">
             <div className="flex items-center gap-2.5">
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -425,7 +457,7 @@ export default function MinimalHud(props: MinimalHudProps) {
             </div>
           </div>
         ) : (
-          <div className="pointer-events-auto flex w-full max-w-[290px] items-center gap-2.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[270px]">
+          <div className="pointer-events-auto flex min-w-0 flex-1 max-w-[290px] items-center gap-2.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[270px] sm:flex-none">
             <button
               type="button"
               onClick={props.onTogglePlay}
@@ -498,10 +530,11 @@ export default function MinimalHud(props: MinimalHudProps) {
           </div>
         )}
 
-        {/* Controls Container */}
-        <div className="pointer-events-auto relative flex items-center justify-start gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#FAF5EC] sm:text-[10.5px] md:justify-end">
+        {/* Controls Container — Right-Aligned Gear + Back Stack on Mobile, Horizontal Bar on Desktop */}
+        <div className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#FAF5EC] sm:text-[10.5px] md:flex-row md:items-center md:justify-end">
+          {/* Mobile Options Popover (Anchored to Right Above Gear Icon) */}
           {controlsOpen && (
-            <div className="absolute bottom-10 left-0 z-30 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden">
+            <div className="absolute right-0 bottom-full z-30 mb-2 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden">
               {props.weatherBadgeText && (
                 <p className="truncate px-1.5 font-mono text-[9px] font-medium text-[#E6C79C]/80">
                   {props.weatherBadgeText}
@@ -510,8 +543,12 @@ export default function MinimalHud(props: MinimalHudProps) {
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={props.onToggleTimeScrubber}
-                  className="cursor-pointer rounded-lg border border-[#FAF5EC]/22 bg-[#2A1A10]/75 px-2 py-1.5 text-center transition hover:border-[#E6C79C] hover:bg-[#4A2E1B]"
+                  onClick={handleToggleTimeScrubber}
+                  className={`cursor-pointer rounded-lg border px-2 py-1.5 text-center transition ${
+                    props.showTimeScrubber
+                      ? 'border-[#E6C79C] bg-[#4A2E1B]'
+                      : 'border-[#FAF5EC]/22 bg-[#2A1A10]/75 hover:border-[#E6C79C] hover:bg-[#4A2E1B]'
+                  }`}
                 >
                   {formattedTime} {props.isLiveTime ? 'LIVE' : 'SCRUB'}
                 </button>
@@ -534,7 +571,7 @@ export default function MinimalHud(props: MinimalHudProps) {
 
                 <button
                   type="button"
-                  onClick={() => setShowMixer((prev) => !prev)}
+                  onClick={handleToggleMixer}
                   className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 transition ${
                     showMixer
                       ? 'border-[#E6C79C] bg-[#4A2E1B]'
@@ -569,39 +606,44 @@ export default function MinimalHud(props: MinimalHudProps) {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setControlsOpen((prev) => {
-                if (prev) setShowMixer(false);
-                return !prev;
-              });
-            }}
-            className="order-1 inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 px-2.5 py-1.5 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213] md:order-3 md:py-1"
-            title={controlsOpen ? 'Hide settings options' : 'Show settings options'}
-          >
-            {controlsOpen ? (
-              <>
-                <ChevronRight className="hidden h-3.5 w-3.5 md:block" />
-                <X className="h-3.5 w-3.5 md:hidden" />
-                <span className="md:hidden">CLOSE</span>
-              </>
-            ) : (
-              <>
-                <Settings2 className="h-3.5 w-3.5" />
-                <span>OPTIONS</span>
-              </>
-            )}
-          </button>
+          {/* Mobile Icon-Only Stack: Gear on Top, Back Arrow Directly Below */}
+          <div className="flex flex-col items-end gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={handleToggleControls}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213]"
+              aria-label={controlsOpen ? 'Close options' : 'Open options'}
+              title={controlsOpen ? 'Close options' : 'Open options'}
+            >
+              {controlsOpen ? (
+                <X className="h-3.5 w-3.5" />
+              ) : (
+                <Settings className="h-3.5 w-3.5" />
+              )}
+            </button>
 
+            {props.cameraFocus !== 'DESK' && (
+              <button
+                type="button"
+                onClick={() => props.onChangeFocus('DESK')}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#4A2E1B]"
+                aria-label={backLabel}
+                title={backLabel}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Desktop Controls Row */}
           {props.cameraFocus !== 'DESK' && (
             <button
               type="button"
               onClick={() => props.onChangeFocus('DESK')}
-              className="order-2 cursor-pointer whitespace-nowrap rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 px-2.5 py-1.5 backdrop-blur-md transition hover:bg-[#4A2E1B] md:order-1 md:py-1"
+              className="hidden cursor-pointer whitespace-nowrap rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 px-2.5 py-1 backdrop-blur-md transition hover:bg-[#4A2E1B] md:order-1 md:inline-flex md:items-center"
             >
               <span>{backLabel}</span>
-              <span className="hidden md:inline"> · ESC</span>
+              <span className="ml-1">· ESC</span>
             </button>
           )}
 
@@ -609,8 +651,12 @@ export default function MinimalHud(props: MinimalHudProps) {
             <div className="hidden items-center gap-1.5 md:order-2 md:flex">
               <button
                 type="button"
-                onClick={props.onToggleTimeScrubber}
-                className="cursor-pointer whitespace-nowrap rounded-lg border border-[#FAF5EC]/25 bg-[#2A1A10]/65 px-2.5 py-1 backdrop-blur-md transition hover:border-[#E6C79C] hover:bg-[#4A2E1B]"
+                onClick={handleToggleTimeScrubber}
+                className={`cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1 backdrop-blur-md transition ${
+                  props.showTimeScrubber
+                    ? 'border-[#E6C79C] bg-[#4A2E1B]'
+                    : 'border-[#FAF5EC]/25 bg-[#2A1A10]/65 hover:border-[#E6C79C] hover:bg-[#4A2E1B]'
+                }`}
               >
                 {formattedTime} {props.isLiveTime ? 'LIVE' : 'SCRUB'}
               </button>
@@ -634,7 +680,7 @@ export default function MinimalHud(props: MinimalHudProps) {
 
               <button
                 type="button"
-                onClick={() => setShowMixer((prev) => !prev)}
+                onClick={handleToggleMixer}
                 className={`cursor-pointer rounded-lg border px-2.5 py-1 backdrop-blur-md transition ${
                   showMixer
                     ? 'border-[#E6C79C] bg-[#4A2E1B]'
@@ -667,6 +713,22 @@ export default function MinimalHud(props: MinimalHudProps) {
               </button>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={handleToggleControls}
+            className="hidden cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 px-2.5 py-1 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213] md:order-3 md:inline-flex"
+            title={controlsOpen ? 'Hide settings options' : 'Show settings options'}
+          >
+            {controlsOpen ? (
+              <ChevronRight className="h-3.5 w-3.5" />
+            ) : (
+              <>
+                <Settings2 className="h-3.5 w-3.5" />
+                <span>OPTIONS</span>
+              </>
+            )}
+          </button>
         </div>
       </footer>
     </>

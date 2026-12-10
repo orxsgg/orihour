@@ -5,12 +5,16 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PosterItem, RoomConfig, WeatherType } from '@/types/orihour';
 import {
+  createBrushedMetalPbr,
+  createCeramicGlazePbr,
   createCoffeeSurfaceTexture,
   createMaroonRugPbr,
   createPlasterWallPbr,
   createPosterFallbackTexture,
+  createRugFringeTexture,
   createWallPlaqueTexture,
   createWalnutWoodPbr,
+  createWoodFloorPbr,
 } from './textures';
 import RainyWindowGlass from './RainyWindowGlass';
 
@@ -78,25 +82,20 @@ const STEAM_FRAGMENT_SHADER = /* glsl */ `
     float y = vUv.y;
     float x = vUv.x * 2.0 - 1.0;
 
-    // Gentle organic air-current sway increasing as steam rises
     float sway =
       sin(y * 5.2 - uTime * 1.1 + uSeed) * 0.24 * y +
       cos(y * 3.1 - uTime * 0.72 + uSeed * 1.7) * 0.14 * y;
 
-    // Plume widens softly as it cools and disperses upward
     float plumeWidth = mix(0.42, 0.94, y);
     float radialMask = smoothstep(plumeWidth, 0.0, abs(x - sway));
 
-    // Smooth fade-in just above espresso surface and gradual fade-out at top
     float vertMask = smoothstep(0.0, 0.15, y) * pow(max(0.0, 1.0 - y), 1.3);
 
-    // Domain-warped fBm creates realistic curling wisps of hot coffee vapor
     vec2 flowUv = vec2((x - sway) * 2.15 + uSeed, y * 2.7 - uTime * 0.44);
     float warp = fbm(flowUv + vec2(0.0, -uTime * 0.18));
     float wisp = fbm(flowUv + vec2(warp * 1.5, warp * 0.85 - uTime * 0.12));
     float tendrils = smoothstep(0.35, 0.78, wisp);
 
-    // Grazing-angle fade hides flat plane edges when viewed from the side
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     float facing = abs(dot(normalize(vWorldNormal), viewDir));
     float angleFade = smoothstep(0.1, 0.58, facing);
@@ -109,13 +108,14 @@ const STEAM_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-// Realistic Hollow Stoneware Ceramic Coffee Mug with Espresso Crema & GLSL Curling Vapor Steam
+// Smooth Glazed Ceramic Mug with Tiger-Crema Espresso & Curling Vapor (no spoon)
 function ArtisanCoffeeMug({
   wood,
 }: {
   wood: ReturnType<typeof createWalnutWoodPbr>;
 }) {
   const coffeeTex = useMemo(() => createCoffeeSurfaceTexture(), []);
+  const ceramic = useMemo(() => createCeramicGlazePbr(), []);
   const elapsedRef = useRef(0);
 
   const { mugGeo, handleGeo, steamMaterials } = useMemo(() => {
@@ -123,12 +123,14 @@ function ArtisanCoffeeMug({
       new THREE.Vector2(0.0, 0.008),
       new THREE.Vector2(0.048, 0.008),
       new THREE.Vector2(0.052, 0.012),
-      new THREE.Vector2(0.058, 0.022),
-      new THREE.Vector2(0.064, 0.068),
-      new THREE.Vector2(0.066, 0.118),
-      new THREE.Vector2(0.068, 0.136),
-      new THREE.Vector2(0.0655, 0.141),
-      new THREE.Vector2(0.0615, 0.141),
+      new THREE.Vector2(0.058, 0.024),
+      new THREE.Vector2(0.0625, 0.048),
+      new THREE.Vector2(0.0645, 0.076),
+      new THREE.Vector2(0.066, 0.106),
+      new THREE.Vector2(0.0672, 0.126),
+      new THREE.Vector2(0.0682, 0.137),
+      new THREE.Vector2(0.0656, 0.1415),
+      new THREE.Vector2(0.0614, 0.1415),
       new THREE.Vector2(0.059, 0.134),
       new THREE.Vector2(0.057, 0.105),
       new THREE.Vector2(0.053, 0.03),
@@ -138,10 +140,10 @@ function ArtisanCoffeeMug({
 
     const handleCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0.061, 0.114, 0),
-      new THREE.Vector3(0.095, 0.116, 0),
-      new THREE.Vector3(0.11, 0.088, 0),
-      new THREE.Vector3(0.102, 0.056, 0),
-      new THREE.Vector3(0.082, 0.04, 0),
+      new THREE.Vector3(0.096, 0.118, 0),
+      new THREE.Vector3(0.112, 0.089, 0),
+      new THREE.Vector3(0.103, 0.055, 0),
+      new THREE.Vector3(0.082, 0.039, 0),
       new THREE.Vector3(0.057, 0.042, 0),
     ]);
 
@@ -162,8 +164,8 @@ function ArtisanCoffeeMug({
     );
 
     return {
-      mugGeo: new THREE.LatheGeometry(pts, 36),
-      handleGeo: new THREE.TubeGeometry(handleCurve, 26, 0.0082, 12, false),
+      mugGeo: new THREE.LatheGeometry(pts, 44),
+      handleGeo: new THREE.TubeGeometry(handleCurve, 28, 0.008, 14, false),
       steamMaterials: mats,
     };
   }, []);
@@ -186,75 +188,92 @@ function ArtisanCoffeeMug({
 
   return (
     <group position={[1.76, 1.48, 0.24]} rotation={[0, -0.42, 0]}>
-      {/* Walnut-Rimmed Coaster with Recessed Cork Inlay */}
-      <mesh position={[0, 0.0045, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.092, 0.095, 0.009, 32]} />
-        <meshStandardMaterial map={wood.map} color="#4A2E1B" roughness={0.62} />
+      {/* Turned Solid-Walnut Coaster with Recessed Cork Inlay */}
+      <mesh position={[0, 0.005, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.095, 0.099, 0.01, 36]} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          bumpMap={wood.bumpMap}
+          bumpScale={0.002}
+          color="#4A2E1B"
+          roughness={0.5}
+          clearcoat={0.28}
+        />
       </mesh>
-      <mesh position={[0, 0.0092, 0]} receiveShadow>
-        <cylinderGeometry args={[0.079, 0.079, 0.0018, 28]} />
-        <meshStandardMaterial color="#9E764E" roughness={0.92} />
+      <mesh position={[0, 0.0102, 0]} receiveShadow>
+        <cylinderGeometry args={[0.081, 0.081, 0.0018, 32]} />
+        <meshStandardMaterial color="#9E764E" roughness={0.94} />
       </mesh>
 
-      {/* Unglazed Terracotta-Clay Foot Base */}
-      <mesh position={[0, 0.012, 0]} receiveShadow>
-        <cylinderGeometry args={[0.054, 0.05, 0.007, 28]} />
-        <meshStandardMaterial color="#C8B29A" roughness={0.86} />
+      {/* Raw Unglazed Stoneware Clay Foot Ring */}
+      <mesh position={[0, 0.0125, 0]} receiveShadow>
+        <cylinderGeometry args={[0.0535, 0.05, 0.007, 32]} />
+        <meshStandardMaterial color="#C8B69F" roughness={0.85} />
       </mesh>
 
-      {/* Hollow Warm Cream Glazed Stoneware Ceramic Body */}
+      {/* Smooth Cream Glazed Ceramic Body */}
       <mesh geometry={mugGeo} position={[0, 0.004, 0]} castShadow receiveShadow>
         <meshPhysicalMaterial
-          color="#F3EDE2"
-          roughness={0.24}
+          map={ceramic.map}
+          bumpMap={ceramic.bumpMap}
+          bumpScale={0.0004}
+          roughnessMap={ceramic.roughnessMap}
+          roughness={0.2}
           metalness={0.02}
-          clearcoat={0.55}
-          clearcoatRoughness={0.18}
+          clearcoat={0.78}
+          clearcoatRoughness={0.12}
         />
       </mesh>
 
-      {/* Subtle Warm Toasted Ceramic Rim Glaze Accent */}
-      <mesh position={[0, 0.1435, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.0635, 0.0032, 12, 36]} />
-        <meshStandardMaterial color="#B98E63" roughness={0.34} metalness={0.04} />
+      {/* Toasted Rim Lip Glaze */}
+      <mesh position={[0, 0.144, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.0635, 0.003, 12, 40]} />
+        <meshPhysicalMaterial
+          color="#B58E68"
+          roughness={0.28}
+          metalness={0.04}
+          clearcoat={0.55}
+        />
       </mesh>
 
       {/* Sculpted Ceramic Handle */}
       <mesh geometry={handleGeo} position={[0, 0.004, 0]} castShadow receiveShadow>
         <meshPhysicalMaterial
-          color="#F3EDE2"
-          roughness={0.24}
+          map={ceramic.map}
+          bumpMap={ceramic.bumpMap}
+          bumpScale={0.0004}
+          roughness={0.2}
           metalness={0.02}
-          clearcoat={0.55}
-          clearcoatRoughness={0.18}
+          clearcoat={0.78}
+          clearcoatRoughness={0.12}
         />
       </mesh>
 
-      {/* Recessed Rich Espresso with Golden Crema Surface */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.122, 0]}>
-        <circleGeometry args={[0.0585, 32]} />
+      {/* Glossy Recessed Espresso with Tiger-Striped Golden Crema */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.123, 0]}>
+        <circleGeometry args={[0.0585, 36]} />
         <meshPhysicalMaterial
           map={coffeeTex}
-          roughness={0.14}
+          roughness={0.12}
           metalness={0.02}
-          clearcoat={0.85}
-          clearcoatRoughness={0.08}
+          clearcoat={0.92}
+          clearcoatRoughness={0.06}
         />
       </mesh>
 
-      {/* Subtle Meniscus Crema Rim Ring hugging the Inner Ceramic Wall */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.1226, 0]}>
-        <ringGeometry args={[0.051, 0.0588, 32]} />
+      {/* Meniscus Crema Rim Ring */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.1236, 0]}>
+        <ringGeometry args={[0.0505, 0.0588, 36]} />
         <meshStandardMaterial
-          color="#B57E4C"
-          roughness={0.42}
+          color="#BC834E"
+          roughness={0.38}
           transparent
-          opacity={0.52}
+          opacity={0.55}
         />
       </mesh>
 
-      {/* Volumetric GLSL Curling Coffee Steam (3 Intersecting Soft-Fading Plume Planes) */}
-      <group position={[0, 0.24, 0]}>
+      {/* Volumetric GLSL Curling Vapor Plumes */}
+      <group position={[0, 0.242, 0]}>
         {steamMaterials.map((mat, idx) => (
           <mesh
             key={idx}
@@ -270,15 +289,17 @@ function ArtisanCoffeeMug({
   );
 }
 
-// Sculpted Mid-Century Architect Desk Lamp (Sealed Rim — Zero Light Leak Speckles)
+// Mid-Century Articulated Architect Lamp (Cord Removed)
 function ArticulatedDeskLamp({
   lampOn,
   locked,
+  wood,
   onToggleLamp,
   onHoverLabel,
 }: {
   lampOn: boolean;
   locked: boolean;
+  wood: ReturnType<typeof createWalnutWoodPbr>;
   onToggleLamp: () => void;
   onHoverLabel: (label: string | null) => void;
 }) {
@@ -302,8 +323,8 @@ function ArticulatedDeskLamp({
       new THREE.Vector2(0.001, 0.058),
     ];
     return {
-      outerShadeGeo: new THREE.LatheGeometry(outerPts, 40),
-      innerShadeGeo: new THREE.LatheGeometry(innerPts, 40),
+      outerShadeGeo: new THREE.LatheGeometry(outerPts, 44),
+      innerShadeGeo: new THREE.LatheGeometry(innerPts, 44),
     };
   }, []);
 
@@ -335,78 +356,143 @@ function ArticulatedDeskLamp({
         onHoverLabel(null);
       }}
     >
-      <mesh position={[0, 0.014, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.136, 0.146, 0.028, 28]} />
-        <meshStandardMaterial color="#1C1F26" roughness={0.38} metalness={0.7} />
+      {/* Weighted Cast-Iron Base + Inlaid Walnut Ring + Brass Turret Collar */}
+      <mesh position={[0, 0.013, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.138, 0.148, 0.026, 36]} />
+        <meshStandardMaterial color="#1B1E25" roughness={0.36} metalness={0.72} />
       </mesh>
-      <mesh position={[0, 0.032, 0]} castShadow>
-        <cylinderGeometry args={[0.112, 0.126, 0.012, 28]} />
-        <meshStandardMaterial color="#252932" roughness={0.4} metalness={0.68} />
+      <mesh position={[0, 0.028, 0]} castShadow>
+        <cylinderGeometry args={[0.114, 0.126, 0.008, 36]} />
+        <meshStandardMaterial map={wood.map} color="#4B2E1C" roughness={0.48} />
       </mesh>
-      <mesh position={[-0.072, 0.042, 0.048]} rotation={[0, 0, lampOn ? 0.25 : -0.25]}>
-        <cylinderGeometry args={[0.005, 0.006, 0.018, 10]} />
-        <meshStandardMaterial color="#D4AA63" roughness={0.24} metalness={0.9} />
-      </mesh>
-      <mesh position={[0, 0.056, 0]} castShadow>
-        <cylinderGeometry args={[0.02, 0.026, 0.042, 18]} />
-        <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+      <mesh position={[0, 0.035, 0]} castShadow>
+        <cylinderGeometry args={[0.082, 0.096, 0.008, 32]} />
+        <meshStandardMaterial color="#252933" roughness={0.38} metalness={0.7} />
       </mesh>
 
+      {/* Hex Collar + Tactile Brass Toggle Bat Switch */}
+      <mesh position={[-0.072, 0.035, 0.048]}>
+        <cylinderGeometry args={[0.01, 0.011, 0.006, 6]} />
+        <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.9} />
+      </mesh>
+      <mesh position={[-0.072, 0.046, 0.048]} rotation={[0, 0, lampOn ? 0.28 : -0.28]}>
+        <cylinderGeometry args={[0.0042, 0.0055, 0.02, 12]} />
+        <meshStandardMaterial color="#E0B870" roughness={0.2} metalness={0.94} />
+      </mesh>
+
+      {/* Swivel Turret Post */}
+      <mesh position={[0, 0.058, 0]} castShadow>
+        <cylinderGeometry args={[0.02, 0.026, 0.044, 20]} />
+        <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+      </mesh>
+
+      {/* Lower Articulated Parallelogram Arm + Twin Tension Coil Springs */}
       <group position={[0, 0.072, 0]} rotation={[0, 0, -0.28]}>
         <mesh>
-          <sphereGeometry args={[0.02, 12, 12]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+          <sphereGeometry args={[0.02, 14, 14]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
         </mesh>
-        <mesh position={[0, 0.195, 0]} castShadow>
-          <cylinderGeometry args={[0.011, 0.013, 0.39, 12]} />
-          <meshStandardMaterial color="#21242C" roughness={0.36} metalness={0.76} />
+        <mesh position={[0, 0, 0.022]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.009, 0.009, 0.012, 16]} />
+          <meshStandardMaterial color="#DFB66C" roughness={0.22} metalness={0.92} />
         </mesh>
 
+        {[-0.011, 0.011].map((zo, idx) => (
+          <mesh key={idx} position={[0, 0.195, zo]} castShadow>
+            <cylinderGeometry args={[0.0068, 0.0075, 0.39, 12]} />
+            <meshStandardMaterial color="#20232B" roughness={0.32} metalness={0.8} />
+          </mesh>
+        ))}
+
+        {[-0.019, 0.019].map((zo, idx) => (
+          <group key={idx} position={[0.022, 0.085, zo]} rotation={[0, 0, -0.06]}>
+            <mesh castShadow>
+              <cylinderGeometry args={[0.0075, 0.0075, 0.13, 14]} />
+              <meshStandardMaterial color="#AEB6C2" roughness={0.24} metalness={0.92} />
+            </mesh>
+            {[-0.05, -0.03, -0.01, 0.01, 0.03, 0.05].map((ry, rIdx) => (
+              <mesh key={rIdx} position={[0, ry, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.0078, 0.0014, 6, 16]} />
+                <meshStandardMaterial color="#E2E8F0" roughness={0.18} metalness={0.95} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+
+        {/* Elbow Joint Assembly + Upper Arm */}
         <group position={[0, 0.39, 0]} rotation={[0, 0, 1.1]}>
           <mesh castShadow>
-            <sphereGeometry args={[0.021, 14, 14]} />
+            <cylinderGeometry args={[0.021, 0.021, 0.032, 18]} />
             <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
           </mesh>
-          <mesh position={[0, 0.205, 0]} castShadow>
-            <cylinderGeometry args={[0.01, 0.0115, 0.41, 12]} />
-            <meshStandardMaterial color="#21242C" roughness={0.36} metalness={0.76} />
+          <mesh position={[0, 0, 0.021]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.01, 0.01, 0.01, 16]} />
+            <meshStandardMaterial color="#DFB66C" roughness={0.22} metalness={0.92} />
           </mesh>
 
+          {[-0.0085, 0.0085].map((zo, idx) => (
+            <mesh key={idx} position={[0, 0.205, zo]} castShadow>
+              <cylinderGeometry args={[0.0062, 0.0068, 0.41, 12]} />
+              <meshStandardMaterial color="#20232B" roughness={0.32} metalness={0.8} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0.21, 0]}>
+            <boxGeometry args={[0.014, 0.018, 0.024]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+          </mesh>
+
+          {/* Wrist Swivel + Spun Oxblood Enamel Shade */}
           <group position={[0, 0.41, 0]} rotation={[0, 0, -1.26]}>
             <mesh castShadow>
-              <sphereGeometry args={[0.018, 12, 12]} />
+              <sphereGeometry args={[0.018, 14, 14]} />
               <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
             </mesh>
             <mesh position={[0, -0.022, 0]} castShadow>
-              <cylinderGeometry args={[0.022, 0.032, 0.044, 20]} />
-              <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+              <cylinderGeometry args={[0.023, 0.032, 0.046, 24]} />
+              <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+            </mesh>
+            <mesh position={[0, 0.006, 0]}>
+              <cylinderGeometry args={[0.011, 0.013, 0.014, 16]} />
+              <meshStandardMaterial color="#1B1E25" roughness={0.4} metalness={0.6} />
             </mesh>
 
             <group position={[0, -0.09, 0]}>
               <mesh geometry={outerShadeGeo} receiveShadow>
-                <meshStandardMaterial
+                <meshPhysicalMaterial
                   color="#6E1D2C"
-                  roughness={0.34}
-                  metalness={0.22}
+                  roughness={0.24}
+                  metalness={0.14}
+                  clearcoat={0.78}
+                  clearcoatRoughness={0.14}
                   side={THREE.FrontSide}
                 />
               </mesh>
               <mesh position={[0, -0.099, 0]} rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[0.128, 0.0082, 16, 40]} />
-                <meshStandardMaterial color="#581623" roughness={0.32} metalness={0.26} />
+                <torusGeometry args={[0.128, 0.0082, 16, 44]} />
+                <meshPhysicalMaterial
+                  color="#581522"
+                  roughness={0.26}
+                  metalness={0.2}
+                  clearcoat={0.7}
+                />
               </mesh>
               <mesh geometry={innerShadeGeo}>
                 <meshStandardMaterial
                   color={lampOn ? '#FFF4D6' : '#DDD6C8'}
                   emissive={lampOn ? '#FFCC78' : '#000000'}
-                  emissiveIntensity={lampOn ? 0.6 : 0}
-                  roughness={0.44}
+                  emissiveIntensity={lampOn ? 0.65 : 0}
+                  roughness={0.4}
                   side={THREE.BackSide}
                 />
               </mesh>
-              <mesh position={[0, -0.024, 0]}>
-                <sphereGeometry args={[0.032, 16, 16]} />
-                <meshBasicMaterial color={lampOn ? '#FFF6D8' : '#646A75'} />
+              <mesh position={[0, -0.025, 0]}>
+                <sphereGeometry args={[0.033, 20, 20]} />
+                <meshStandardMaterial
+                  color={lampOn ? '#FFF8E2' : '#8D939E'}
+                  emissive={lampOn ? '#FFD282' : '#000000'}
+                  emissiveIntensity={lampOn ? 1.35 : 0}
+                  roughness={0.18}
+                />
               </mesh>
             </group>
           </group>
@@ -433,151 +519,311 @@ function MidCenturyStudyDesk({
 
   return (
     <group>
+      {/* Solid Oil-Rubbed American Walnut Tabletop (Top Plane strictly at Y = 1.480) */}
       <mesh position={[0.02, 1.452, -0.36]} castShadow receiveShadow>
         <boxGeometry args={[4.52, 0.056, 1.52]} />
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           map={wood.map}
           bumpMap={wood.bumpMap}
-          bumpScale={0.0018}
+          bumpScale={0.0022}
           roughnessMap={wood.roughnessMap}
-          roughness={0.68}
+          roughness={0.5}
           metalness={0.02}
+          clearcoat={0.28}
+          clearcoatRoughness={0.36}
+        />
+      </mesh>
+      {/* Seamless Flush Front Bullnose Edge Cap */}
+      <mesh position={[0.02, 1.452, 0.4]} rotation={[0, 0, Math.PI / 2]} receiveShadow>
+        <cylinderGeometry
+          args={[0.0278, 0.0278, 4.52, 20, 1, false, -Math.PI / 2, Math.PI]}
+        />
+        <meshPhysicalMaterial
+          map={wood.map}
+          color="#563520"
+          roughness={0.5}
+          clearcoat={0.26}
+          clearcoatRoughness={0.38}
         />
       </mesh>
 
-      <mesh position={[0.02, 1.414, -0.36]} castShadow receiveShadow>
-        <boxGeometry args={[4.44, 0.022, 1.45]} />
-        <meshStandardMaterial map={wood.map} color="#4A2E1D" roughness={0.66} />
+      {/* Recessed Shadow Reveal Sub-Top Molding */}
+      <mesh position={[0.02, 1.414, -0.36]} receiveShadow>
+        <boxGeometry args={[4.42, 0.022, 1.44]} />
+        <meshStandardMaterial map={wood.map} color="#3E2516" roughness={0.62} />
       </mesh>
 
+      {/* Main Drawer Apron Casework + Dark Drawer Reveal Cavity Face */}
       <mesh position={[0.02, 1.322, -0.37]} castShadow receiveShadow>
         <boxGeometry args={[4.26, 0.165, 1.32]} />
-        <meshStandardMaterial map={wood.map} color="#4A2E1C" roughness={0.65} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          bumpMap={wood.bumpMap}
+          bumpScale={0.002}
+          color="#4A2E1C"
+          roughness={0.56}
+          clearcoat={0.2}
+        />
+      </mesh>
+      <mesh position={[0.02, 1.322, 0.291]}>
+        <planeGeometry args={[4.14, 0.15]} />
+        <meshStandardMaterial color="#180E08" roughness={0.9} />
       </mesh>
 
+      {/* 3 Hand-Fitted Dovetail Drawer Fronts with Brass Pulls & Center Keyhole */}
       {[
-        { x: -1.36, w: 1.32, handleW: 0.24 },
-        { x: 0.02, w: 1.34, handleW: 0.28 },
-        { x: 1.4, w: 1.32, handleW: 0.24 },
+        { x: -1.36, w: 1.31, handleW: 0.24, hasLock: false },
+        { x: 0.02, w: 1.33, handleW: 0.28, hasLock: true },
+        { x: 1.4, w: 1.31, handleW: 0.24, hasLock: false },
       ].map((d, idx) => (
-        <group key={idx} position={[d.x, 1.322, 0.296]}>
+        <group key={idx} position={[d.x, 1.322, 0.298]}>
           <mesh castShadow receiveShadow>
-            <boxGeometry args={[d.w, 0.142, 0.024]} />
-            <meshStandardMaterial
+            <boxGeometry args={[d.w, 0.138, 0.022]} />
+            <meshPhysicalMaterial
               map={wood.map}
               bumpMap={wood.bumpMap}
-              bumpScale={0.0018}
-              color="#664028"
-              roughness={0.64}
+              bumpScale={0.002}
+              roughnessMap={wood.roughnessMap}
+              color="#633E26"
+              roughness={0.5}
+              clearcoat={0.24}
             />
           </mesh>
-          <mesh position={[0, 0.004, 0.026]} castShadow>
-            <boxGeometry args={[d.handleW, 0.011, 0.01]} />
-            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+          {[-d.handleW * 0.38, d.handleW * 0.38].map((px, pIdx) => (
+            <group key={pIdx} position={[px, -0.004, 0.012]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.013, 0.014, 0.004, 16]} />
+                <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.9} />
+              </mesh>
+              <mesh position={[0, 0, 0.011]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.0055, 0.0055, 0.018, 12]} />
+                <meshStandardMaterial color="#B98E48" roughness={0.28} metalness={0.88} />
+              </mesh>
+            </group>
+          ))}
+          <mesh position={[0, -0.004, 0.032]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.0062, 0.0062, d.handleW, 14]} />
+            <meshStandardMaterial color="#DFB56C" roughness={0.2} metalness={0.93} />
           </mesh>
-          <mesh position={[-d.handleW * 0.38, 0.004, 0.017]}>
-            <boxGeometry args={[0.012, 0.01, 0.016]} />
-            <meshStandardMaterial color="#B58944" roughness={0.3} metalness={0.86} />
-          </mesh>
-          <mesh position={[d.handleW * 0.38, 0.004, 0.017]}>
-            <boxGeometry args={[0.012, 0.01, 0.016]} />
-            <meshStandardMaterial color="#B58944" roughness={0.3} metalness={0.86} />
-          </mesh>
+
+          {d.hasLock && (
+            <group position={[0, 0.042, 0.012]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.011, 0.011, 0.003, 16]} />
+                <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+              </mesh>
+              <mesh position={[0, 0, 0.002]}>
+                <boxGeometry args={[0.0032, 0.009, 0.002]} />
+                <meshStandardMaterial color="#120B06" roughness={0.9} />
+              </mesh>
+            </group>
+          )}
         </group>
       ))}
 
+      {/* Angled Lathe-Turned Walnut Legs with Brass Ferrules & Floor Glides */}
       {legSpecs.map((leg, idx) => (
         <group key={idx} position={leg.pos} rotation={leg.rot}>
+          <mesh position={[0, 0.615, 0]}>
+            <cylinderGeometry args={[0.056, 0.052, 0.014, 18]} />
+            <meshStandardMaterial color="#B98E48" roughness={0.28} metalness={0.88} />
+          </mesh>
           <mesh position={[0, 0.055, 0]} castShadow receiveShadow>
-            <cylinderGeometry args={[0.044, 0.026, 1.14, 16]} />
-            <meshStandardMaterial map={wood.map} color="#4A2D1B" roughness={0.58} />
+            <cylinderGeometry args={[0.045, 0.0255, 1.13, 20]} />
+            <meshPhysicalMaterial
+              map={wood.map}
+              bumpMap={wood.bumpMap}
+              bumpScale={0.002}
+              color="#4C2E1C"
+              roughness={0.48}
+              clearcoat={0.24}
+            />
+          </mesh>
+          <mesh position={[0, -0.512, 0]}>
+            <torusGeometry args={[0.0262, 0.0025, 10, 20]} />
+            <meshStandardMaterial color="#E2BA72" roughness={0.2} metalness={0.94} />
           </mesh>
           <mesh position={[0, -0.568, 0]} castShadow>
-            <cylinderGeometry args={[0.0265, 0.0235, 0.108, 16]} />
-            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+            <cylinderGeometry args={[0.0262, 0.0225, 0.11, 20]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+          </mesh>
+          <mesh position={[0, -0.624, 0]}>
+            <cylinderGeometry args={[0.028, 0.03, 0.007, 18]} />
+            <meshStandardMaterial color="#B58944" roughness={0.3} metalness={0.88} />
           </mesh>
         </group>
       ))}
 
+      {/* Stretcher Rails */}
       {[-2.11, 2.15].map((sx, idx) => (
         <mesh key={idx} position={[sx, 0.34, -0.36]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.016, 0.016, 1.24, 12]} />
-          <meshStandardMaterial color="#422818" roughness={0.6} />
+          <cylinderGeometry args={[0.016, 0.016, 1.24, 14]} />
+          <meshStandardMaterial map={wood.map} color="#422818" roughness={0.54} />
         </mesh>
       ))}
 
       <mesh position={[0.02, 0.34, -0.99]} rotation={[0, 0, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[0.015, 0.015, 4.24, 12]} />
-        <meshStandardMaterial color="#3E2516" roughness={0.62} />
+        <cylinderGeometry args={[0.0155, 0.0155, 4.24, 14]} />
+        <meshStandardMaterial map={wood.map} color="#3E2516" roughness={0.56} />
       </mesh>
     </group>
   );
 }
 
+// Reference Bi-Amp Nearfield Studio Monitors
 function ModernStudioSpeaker({
   position,
   rotationY,
   wood,
+  brushedMetal,
 }: {
   position: [number, number, number];
   rotationY: number;
   wood: ReturnType<typeof createWalnutWoodPbr>;
+  brushedMetal: ReturnType<typeof createBrushedMetalPbr>;
 }) {
+  const wooferConeGeo = useMemo(() => {
+    const pts = [
+      new THREE.Vector2(0.018, -0.016),
+      new THREE.Vector2(0.032, -0.012),
+      new THREE.Vector2(0.048, -0.006),
+      new THREE.Vector2(0.062, 0.0),
+    ];
+    const g = new THREE.LatheGeometry(pts, 32);
+    g.rotateX(Math.PI / 2);
+    return g;
+  }, []);
+
+  useEffect(() => () => wooferConeGeo.dispose(), [wooferConeGeo]);
+
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      <mesh position={[0, 0.015, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.22, 0.03, 0.22]} />
-        <meshStandardMaterial color="#181A20" roughness={0.5} metalness={0.5} />
+      <mesh position={[0, 0.012, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.228, 0.024, 0.228]} />
+        <meshStandardMaterial color="#17191F" roughness={0.92} />
+      </mesh>
+      <mesh position={[0, 0.026, 0]}>
+        <boxGeometry args={[0.218, 0.004, 0.218]} />
+        <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.88} />
       </mesh>
 
-      <group position={[0, 0.215, 0]} rotation={[-0.08, 0, 0]}>
+      <group position={[0, 0.218, 0]} rotation={[-0.08, 0, 0]}>
         <mesh castShadow receiveShadow>
           <boxGeometry args={[0.23, 0.36, 0.23]} />
-          <meshStandardMaterial color="#ECE9E2" roughness={0.38} metalness={0.05} />
+          <meshPhysicalMaterial
+            color="#ECE8DF"
+            roughness={0.34}
+            metalness={0.04}
+            clearcoat={0.25}
+            clearcoatRoughness={0.32}
+          />
         </mesh>
 
-        <mesh position={[-0.12, 0, 0]} castShadow>
-          <boxGeometry args={[0.018, 0.356, 0.226]} />
-          <meshStandardMaterial map={wood.map} roughness={0.52} />
-        </mesh>
-        <mesh position={[0.12, 0, 0]} castShadow>
-          <boxGeometry args={[0.018, 0.356, 0.226]} />
-          <meshStandardMaterial map={wood.map} roughness={0.52} />
-        </mesh>
+        {[-0.12, 0.12].map((sx, idx) => (
+          <mesh key={idx} position={[sx, 0, 0]} castShadow>
+            <boxGeometry args={[0.018, 0.354, 0.224]} />
+            <meshPhysicalMaterial
+              map={wood.map}
+              bumpMap={wood.bumpMap}
+              bumpScale={0.002}
+              roughness={0.46}
+              clearcoat={0.28}
+            />
+          </mesh>
+        ))}
 
         <mesh position={[0, 0, 0.114]}>
-          <boxGeometry args={[0.205, 0.33, 0.008]} />
-          <meshStandardMaterial color="#1E2128" roughness={0.45} metalness={0.2} />
+          <boxGeometry args={[0.206, 0.334, 0.008]} />
+          <meshStandardMaterial
+            color="#1B1E25"
+            bumpMap={brushedMetal.bumpMap}
+            bumpScale={0.0007}
+            roughnessMap={brushedMetal.roughnessMap}
+            roughness={0.38}
+            metalness={0.55}
+          />
         </mesh>
 
-        <mesh position={[0, -0.045, 0.119]}>
-          <ringGeometry args={[0.068, 0.078, 28]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.3} metalness={0.82} />
+        <group position={[0, -0.044, 0.1185]}>
+          <mesh>
+            <ringGeometry args={[0.068, 0.081, 36]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+          </mesh>
+          {[0, 1, 2, 3].map((q) => {
+            const ang = (q * Math.PI) / 2 + Math.PI / 4;
+            return (
+              <mesh
+                key={q}
+                position={[Math.cos(ang) * 0.0745, Math.sin(ang) * 0.0745, 0.001]}
+                rotation={[Math.PI / 2, 0, 0]}
+              >
+                <cylinderGeometry args={[0.0024, 0.0024, 0.002, 6]} />
+                <meshStandardMaterial color="#181A20" roughness={0.35} metalness={0.8} />
+              </mesh>
+            );
+          })}
+          <mesh position={[0, 0, 0.0005]}>
+            <torusGeometry args={[0.064, 0.0052, 12, 36]} />
+            <meshStandardMaterial color="#16181E" roughness={0.62} metalness={0.08} />
+          </mesh>
+          <mesh geometry={wooferConeGeo}>
+            <meshStandardMaterial
+              color="#262A34"
+              roughness={0.48}
+              metalness={0.18}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh position={[0, 0, -0.015]} rotation={[Math.PI / 2, 0, 0]}>
+            <sphereGeometry args={[0.019, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
+            <meshPhysicalMaterial
+              color="#111318"
+              roughness={0.22}
+              metalness={0.35}
+              clearcoat={0.8}
+            />
+          </mesh>
+        </group>
+
+        <group position={[0, 0.092, 0.1188]}>
+          <mesh>
+            <ringGeometry args={[0.025, 0.044, 32]} />
+            <meshStandardMaterial color="#2D323E" roughness={0.3} metalness={0.72} />
+          </mesh>
+          <mesh position={[0, 0, -0.001]}>
+            <circleGeometry args={[0.026, 28]} />
+            <meshStandardMaterial color="#151820" roughness={0.5} />
+          </mesh>
+          <mesh position={[0, 0, 0.001]} rotation={[Math.PI / 2, 0, 0]}>
+            <sphereGeometry args={[0.0165, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
+            <meshPhysicalMaterial
+              color="#0E1015"
+              roughness={0.26}
+              metalness={0.2}
+              clearcoat={0.55}
+            />
+          </mesh>
+          <mesh position={[0, 0, 0.0085]}>
+            <boxGeometry args={[0.052, 0.0032, 0.0018]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+          </mesh>
+        </group>
+
+        <mesh position={[0, -0.142, 0.1186]}>
+          <boxGeometry args={[0.124, 0.02, 0.003]} />
+          <meshStandardMaterial color="#2A2F3B" roughness={0.42} metalness={0.5} />
         </mesh>
-        <mesh position={[0, -0.045, 0.118]}>
-          <circleGeometry args={[0.068, 28]} />
-          <meshStandardMaterial color="#2A2E38" roughness={0.55} />
-        </mesh>
-        <mesh position={[0, -0.045, 0.121]}>
-          <sphereGeometry args={[0.022, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
-          <meshStandardMaterial color="#12141A" roughness={0.28} metalness={0.3} />
+        <mesh position={[0, -0.142, 0.1195]}>
+          <boxGeometry args={[0.112, 0.013, 0.003]} />
+          <meshBasicMaterial color="#050608" />
         </mesh>
 
-        <mesh position={[0, 0.09, 0.119]}>
-          <ringGeometry args={[0.028, 0.042, 24]} />
-          <meshStandardMaterial color="#383D4A" roughness={0.32} metalness={0.6} />
+        <mesh position={[0.075, 0.136, 0.119]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.0065, 0.0065, 0.002, 12]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.88} />
         </mesh>
-        <mesh position={[0, 0.09, 0.12]}>
-          <sphereGeometry args={[0.018, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
-          <meshStandardMaterial color="#101218" roughness={0.2} metalness={0.4} />
-        </mesh>
-
-        <mesh position={[0, -0.14, 0.119]}>
-          <boxGeometry args={[0.11, 0.016, 0.004]} />
-          <meshStandardMaterial color="#090A0D" roughness={0.9} />
-        </mesh>
-        <mesh position={[0.075, 0.135, 0.12]}>
-          <sphereGeometry args={[0.0045, 8, 8]} />
+        <mesh position={[0.075, 0.136, 0.1205]}>
+          <sphereGeometry args={[0.0038, 10, 10]} />
           <meshBasicMaterial color="#34D399" />
         </mesh>
       </group>
@@ -603,15 +849,15 @@ function ModernBedroomDoor({
 
       <mesh position={[-0.77, 1.66, 0.024]} castShadow receiveShadow>
         <boxGeometry args={[0.12, 3.32, 0.068]} />
-        <meshStandardMaterial color="#3B2416" roughness={0.5} />
+        <meshStandardMaterial map={wood.map} color="#3B2416" roughness={0.48} />
       </mesh>
       <mesh position={[0.77, 1.66, 0.024]} castShadow receiveShadow>
         <boxGeometry args={[0.12, 3.32, 0.068]} />
-        <meshStandardMaterial color="#3B2416" roughness={0.5} />
+        <meshStandardMaterial map={wood.map} color="#3B2416" roughness={0.48} />
       </mesh>
       <mesh position={[0, 3.29, 0.028]} castShadow receiveShadow>
         <boxGeometry args={[1.68, 0.13, 0.076]} />
-        <meshStandardMaterial color="#3B2416" roughness={0.5} />
+        <meshStandardMaterial map={wood.map} color="#3B2416" roughness={0.48} />
       </mesh>
 
       <mesh position={[-0.705, 1.62, 0.014]}>
@@ -629,99 +875,136 @@ function ModernBedroomDoor({
 
       <mesh position={[0, 1.614, -0.006]} receiveShadow>
         <boxGeometry args={[1.38, 3.18, 0.04]} />
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           map={wood.map}
           bumpMap={wood.bumpMap}
-          bumpScale={0.002}
-          color="#785035"
-          roughness={0.58}
+          bumpScale={0.0022}
+          roughnessMap={wood.roughnessMap}
+          color="#764E33"
+          roughness={0.54}
+          clearcoat={0.2}
         />
       </mesh>
 
-      <mesh position={[-0.59, 1.614, 0.018]} receiveShadow>
-        <boxGeometry args={[0.21, 3.18, 0.022]} />
-        <meshStandardMaterial
-          map={wood.map}
-          bumpMap={wood.bumpMap}
-          bumpScale={0.002}
-          color="#9A6B4A"
-          roughness={0.54}
-        />
-      </mesh>
-      <mesh position={[0.59, 1.614, 0.018]} receiveShadow>
-        <boxGeometry args={[0.21, 3.18, 0.022]} />
-        <meshStandardMaterial
-          map={wood.map}
-          bumpMap={wood.bumpMap}
-          bumpScale={0.002}
-          color="#9A6B4A"
-          roughness={0.54}
-        />
-      </mesh>
+      {[-0.59, 0.59].map((sx, idx) => (
+        <mesh key={idx} position={[sx, 1.614, 0.018]} receiveShadow>
+          <boxGeometry args={[0.21, 3.18, 0.024]} />
+          <meshPhysicalMaterial
+            map={wood.map}
+            bumpMap={wood.bumpMap}
+            bumpScale={0.002}
+            color="#966847"
+            roughness={0.5}
+            clearcoat={0.22}
+          />
+        </mesh>
+      ))}
 
-      <mesh position={[0, 3.094, 0.018]} receiveShadow>
-        <boxGeometry args={[0.98, 0.22, 0.022]} />
-        <meshStandardMaterial map={wood.map} color="#9A6B4A" roughness={0.54} />
-      </mesh>
-      <mesh position={[0, 2.26, 0.018]} receiveShadow>
-        <boxGeometry args={[0.98, 0.16, 0.022]} />
-        <meshStandardMaterial map={wood.map} color="#9A6B4A" roughness={0.54} />
-      </mesh>
-      <mesh position={[0, 1.24, 0.018]} receiveShadow>
-        <boxGeometry args={[0.98, 0.18, 0.022]} />
-        <meshStandardMaterial map={wood.map} color="#9A6B4A" roughness={0.54} />
-      </mesh>
-      <mesh position={[0, 0.154, 0.018]} receiveShadow>
-        <boxGeometry args={[0.98, 0.26, 0.022]} />
-        <meshStandardMaterial map={wood.map} color="#9A6B4A" roughness={0.54} />
-      </mesh>
+      {[
+        [3.094, 0.22],
+        [2.26, 0.16],
+        [1.24, 0.18],
+        [0.154, 0.26],
+      ].map(([ry, rh], idx) => (
+        <mesh key={idx} position={[0, ry, 0.018]} receiveShadow>
+          <boxGeometry args={[0.98, rh, 0.024]} />
+          <meshPhysicalMaterial
+            map={wood.map}
+            color="#966847"
+            roughness={0.5}
+            clearcoat={0.22}
+          />
+        </mesh>
+      ))}
+
+      {[
+        [2.66, 0.56],
+        [1.755, 0.75],
+        [0.715, 0.77],
+      ].map(([py, ph], idx) => (
+        <mesh key={idx} position={[0, py, 0.008]} receiveShadow>
+          <boxGeometry args={[0.84, ph, 0.014]} />
+          <meshPhysicalMaterial
+            map={wood.map}
+            bumpMap={wood.bumpMap}
+            bumpScale={0.002}
+            color="#885C3D"
+            roughness={0.52}
+            clearcoat={0.2}
+          />
+        </mesh>
+      ))}
 
       {[0.55, 1.62, 2.72].map((hy, idx) => (
-        <mesh key={idx} position={[-0.7, hy, 0.036]}>
-          <cylinderGeometry args={[0.012, 0.012, 0.11, 10]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.88} />
-        </mesh>
+        <group key={idx} position={[-0.7, hy, 0.036]}>
+          <mesh>
+            <cylinderGeometry args={[0.012, 0.012, 0.11, 14]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.062, 0]}>
+            <sphereGeometry args={[0.013, 12, 12]} />
+            <meshStandardMaterial color="#DFB66C" roughness={0.2} metalness={0.92} />
+          </mesh>
+          <mesh position={[0, -0.062, 0]}>
+            <sphereGeometry args={[0.013, 12, 12]} />
+            <meshStandardMaterial color="#DFB66C" roughness={0.2} metalness={0.92} />
+          </mesh>
+        </group>
       ))}
 
       <group position={[0.56, 1.48, 0.032]}>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.04, 0.042, 0.012, 20]} />
-          <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.9} />
+          <cylinderGeometry args={[0.042, 0.044, 0.012, 24]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
         </mesh>
         <mesh position={[0, 0, 0.032]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.012, 0.014, 0.058, 14]} />
-          <meshStandardMaterial color="#D4AA63" roughness={0.22} metalness={0.92} />
+          <cylinderGeometry args={[0.012, 0.014, 0.058, 16]} />
+          <meshStandardMaterial color="#DFB66C" roughness={0.2} metalness={0.93} />
         </mesh>
-        <mesh position={[-0.082, 0, 0.062]} castShadow>
-          <boxGeometry args={[0.175, 0.022, 0.014]} />
-          <meshStandardMaterial color="#D4AA63" roughness={0.22} metalness={0.92} />
+        <mesh position={[-0.078, 0, 0.062]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.0105, 0.0115, 0.17, 16]} />
+          <meshStandardMaterial color="#DFB66C" roughness={0.2} metalness={0.93} />
         </mesh>
 
         <group position={[0, -0.145, 0]}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.03, 0.032, 0.01, 16]} />
-            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.9} />
+            <cylinderGeometry args={[0.03, 0.032, 0.01, 20]} />
+            <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
           </mesh>
           <mesh position={[0, 0, 0.018]}>
-            <boxGeometry args={[0.012, 0.036, 0.024]} />
-            <meshStandardMaterial color="#D4AA63" roughness={0.24} metalness={0.92} />
+            <boxGeometry args={[0.012, 0.038, 0.024]} />
+            <meshStandardMaterial color="#DFB66C" roughness={0.22} metalness={0.92} />
           </mesh>
         </group>
+      </group>
+
+      <group position={[0.98, 1.38, 0.018]}>
+        <mesh castShadow>
+          <boxGeometry args={[0.088, 0.135, 0.01]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+        </mesh>
+        <mesh position={[0, 0, 0.01]} rotation={[-0.35, 0, 0]}>
+          <boxGeometry args={[0.014, 0.032, 0.018]} />
+          <meshStandardMaterial color="#DFB66C" roughness={0.22} metalness={0.92} />
+        </mesh>
       </group>
     </group>
   );
 }
 
+// Museum-Framed Gallery Poster (No White Border — Full-Bleed Artwork Inside Walnut Frame)
 function FramedWallPoster({
   poster,
   position,
   rotation,
   size = [0.82, 1.12],
+  wood,
 }: {
   poster: PosterItem;
   position: [number, number, number];
   rotation: [number, number, number];
   size?: [number, number];
+  wood: ReturnType<typeof createWalnutWoodPbr>;
 }) {
   const fallbackTex = useMemo(() => createPosterFallbackTexture(poster), [poster]);
   const [customTex, setCustomTex] = useState<THREE.Texture | null>(null);
@@ -745,7 +1028,7 @@ function FramedWallPoster({
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
+        tex.anisotropy = 8;
         loadedTex = tex;
         setCustomTex(tex);
       },
@@ -761,16 +1044,73 @@ function FramedWallPoster({
   }, [poster.imageUrl]);
 
   const activeMap = customTex || fallbackTex;
+  const fw = size[0];
+  const fh = size[1];
+  const railW = 0.038;
+  const outerW = fw + railW * 2;
+  const outerH = fh + railW * 2;
 
   return (
     <group position={position} rotation={rotation}>
-      <mesh castShadow receiveShadow>
-        <boxGeometry args={[size[0] + 0.06, size[1] + 0.06, 0.032]} />
-        <meshStandardMaterial color="#2C1C13" roughness={0.46} />
+      <mesh position={[0, 0, 0.008]} castShadow receiveShadow>
+        <boxGeometry args={[outerW - 0.008, outerH - 0.008, 0.016]} />
+        <meshStandardMaterial color="#1F140D" roughness={0.8} />
       </mesh>
-      <mesh position={[0, 0, 0.018]}>
-        <planeGeometry args={size} />
-        <meshStandardMaterial map={activeMap} roughness={0.55} />
+
+      <mesh position={[0, fh * 0.5 + railW * 0.5, 0.022]} castShadow receiveShadow>
+        <boxGeometry args={[outerW, railW, 0.042]} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          color="#321F14"
+          roughness={0.44}
+          clearcoat={0.28}
+        />
+      </mesh>
+      <mesh position={[0, -(fh * 0.5 + railW * 0.5), 0.022]} castShadow receiveShadow>
+        <boxGeometry args={[outerW, railW, 0.042]} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          color="#321F14"
+          roughness={0.44}
+          clearcoat={0.28}
+        />
+      </mesh>
+      <mesh position={[-(fw * 0.5 + railW * 0.5), 0, 0.022]} castShadow receiveShadow>
+        <boxGeometry args={[railW, fh, 0.042]} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          color="#321F14"
+          roughness={0.44}
+          clearcoat={0.28}
+        />
+      </mesh>
+      <mesh position={[fw * 0.5 + railW * 0.5, 0, 0.022]} castShadow receiveShadow>
+        <boxGeometry args={[railW, fh, 0.042]} />
+        <meshPhysicalMaterial
+          map={wood.map}
+          color="#321F14"
+          roughness={0.44}
+          clearcoat={0.28}
+        />
+      </mesh>
+
+      <mesh position={[0, 0, 0.02]}>
+        <planeGeometry args={[fw + 0.006, fh + 0.006]} />
+        <meshStandardMaterial map={activeMap} roughness={0.58} />
+      </mesh>
+
+      <mesh position={[0, 0, 0.036]}>
+        <planeGeometry args={[fw, fh]} />
+        <meshPhysicalMaterial
+          color="#F8FBFF"
+          transparent
+          opacity={0.055}
+          roughness={0.06}
+          metalness={0.02}
+          clearcoat={0.92}
+          clearcoatRoughness={0.06}
+          depthWrite={false}
+        />
       </mesh>
     </group>
   );
@@ -788,17 +1128,23 @@ export default function RoomDeskProps({
 }: RoomDeskProps) {
   const plaqueTexture = useMemo(() => createWallPlaqueTexture(config), [config]);
   const wood = useMemo(() => createWalnutWoodPbr(), []);
+  const woodFloor = useMemo(() => createWoodFloorPbr(), []);
+  const brushedMetal = useMemo(() => createBrushedMetalPbr(), []);
   const plaster = useMemo(() => createPlasterWallPbr(), []);
   const maroonRug = useMemo(() => createMaroonRugPbr(), []);
+  const rugFringeTex = useMemo(() => createRugFringeTexture(), []);
 
   useEffect(() => () => plaqueTexture.dispose(), [plaqueTexture]);
 
+  // Oversized single-plane front wall occluder (invisible outside room bounds)
+  // blocks 100% of sunlight from every angle so side/back/ceiling walls need zero castShadow
+  // -> eliminates all VSM depth-discontinuity lines at room corners.
   const frontWallGeo = useMemo(() => {
     const wall = new THREE.Shape();
-    wall.moveTo(-4.4, -0.2);
-    wall.lineTo(4.4, -0.2);
-    wall.lineTo(4.4, 4.9);
-    wall.lineTo(-4.4, 4.9);
+    wall.moveTo(-8.5, -1.5);
+    wall.lineTo(8.5, -1.5);
+    wall.lineTo(8.5, 11.5);
+    wall.lineTo(-8.5, 11.5);
     wall.closePath();
 
     const winHole = new THREE.Path();
@@ -826,131 +1172,245 @@ export default function RoomDeskProps({
 
   return (
     <group>
-      {/* Solid Light-Tight Floor Slab */}
-      <mesh position={[0, -0.16, 2.0]} castShadow receiveShadow>
+      {/* Rich Dark Brown Espresso Wood-Grain Floor Slab (Satin-Matte Finish — Zero Mirror Glare) */}
+      <mesh position={[0, -0.16, 2.0]} receiveShadow>
         <boxGeometry args={[8.6, 0.4, 7.6]} />
         <meshStandardMaterial
-          map={wood.map}
-          color="#72523B"
-          roughness={0.78}
-          shadowSide={THREE.FrontSide}
+          map={woodFloor.map}
+          bumpMap={woodFloor.bumpMap}
+          bumpScale={0.0022}
+          roughnessMap={woodFloor.roughnessMap}
+          roughness={0.82}
+          metalness={0.0}
         />
       </mesh>
 
-      {/* Woven Maroon Carpet */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.048, 2.15]} receiveShadow>
-        <planeGeometry args={[4.4, 3.3]} />
-        <meshStandardMaterial
-          map={maroonRug.map}
-          bumpMap={maroonRug.bumpMap}
-          bumpScale={0.012}
-          roughness={0.94}
-        />
-      </mesh>
+      {/* Hand-Knotted Crimson-Maroon Wool Rug with Matching Maroon Wool Fringe Strands */}
+      <group position={[0, 0.044, 2.15]}>
+        <mesh receiveShadow>
+          <boxGeometry args={[4.4, 0.008, 3.3]} />
+          <meshStandardMaterial
+            map={maroonRug.map}
+            bumpMap={maroonRug.bumpMap}
+            bumpScale={0.014}
+            roughnessMap={maroonRug.roughnessMap}
+            roughness={0.92}
+          />
+        </mesh>
 
-      {/* Solid Light-Tight Ceiling Slab */}
-      <mesh position={[0, 4.82, 2.0]} castShadow receiveShadow>
-        <boxGeometry args={[8.8, 0.44, 8.0]} />
+        {/* Matching Maroon Knotted Wool Fringe Fibers at Left & Right Ends */}
+        {[
+          { x: -2.248, rotZ: -Math.PI / 2 },
+          { x: 2.248, rotZ: Math.PI / 2 },
+        ].map((side, sideIdx) => (
+          <group key={sideIdx}>
+            <mesh
+              position={[side.x, -0.0024, 0]}
+              rotation={[-Math.PI / 2, 0, side.rotZ]}
+              receiveShadow
+            >
+              <planeGeometry args={[3.28, 0.11]} />
+              <meshStandardMaterial
+                map={rugFringeTex}
+                transparent
+                alphaTest={0.14}
+                roughness={0.96}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh
+              position={[side.x, -0.0004, 0.007]}
+              rotation={[-Math.PI / 2, 0, side.rotZ]}
+              receiveShadow
+            >
+              <planeGeometry args={[3.26, 0.095]} />
+              <meshStandardMaterial
+                map={rugFringeTex}
+                transparent
+                alphaTest={0.18}
+                roughness={0.96}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          </group>
+        ))}
+      </group>
+
+      {/* Solid Plaster Ceiling Slab (receiveShadow only — zero corner VSM shadow lines) */}
+      <mesh position={[0, 4.82, 2.0]} receiveShadow>
+        <boxGeometry args={[8.8, 0.44, 7.2]} />
         <meshStandardMaterial
-          color="#EFEAE2"
+          map={plaster.map}
+          bumpMap={plaster.bumpMap}
+          bumpScale={0.0006}
+          color="#F0EBE2"
           roughness={0.92}
-          shadowSide={THREE.FrontSide}
         />
       </mesh>
 
-      {/* Flush Warm Ceiling Lamp */}
-      <group position={[0, 4.54, 1.8]}>
+      {/* Dark Brown Walnut Architectural Crown Molding Around All 4 Wall-Ceiling Junctions */}
+      {[
+        {
+          pos: [-3.616, 4.578, 2.0] as [number, number, number],
+          args: [0.068, 0.044, 6.502] as [number, number, number],
+        },
+        {
+          pos: [3.616, 4.578, 2.0] as [number, number, number],
+          args: [0.068, 0.044, 6.502] as [number, number, number],
+        },
+        {
+          pos: [0, 4.578, -1.216] as [number, number, number],
+          args: [7.166, 0.044, 0.068] as [number, number, number],
+        },
+        {
+          pos: [0, 4.578, 5.216] as [number, number, number],
+          args: [7.166, 0.044, 0.068] as [number, number, number],
+        },
+        {
+          pos: [-3.631, 4.539, 2.0] as [number, number, number],
+          args: [0.038, 0.034, 6.502] as [number, number, number],
+        },
+        {
+          pos: [3.631, 4.539, 2.0] as [number, number, number],
+          args: [0.038, 0.034, 6.502] as [number, number, number],
+        },
+        {
+          pos: [0, 4.539, -1.231] as [number, number, number],
+          args: [7.226, 0.034, 0.038] as [number, number, number],
+        },
+        {
+          pos: [0, 4.539, 5.231] as [number, number, number],
+          args: [7.226, 0.034, 0.038] as [number, number, number],
+        },
+      ].map((m, idx) => (
+        <mesh key={`crown-${idx}`} position={m.pos} receiveShadow>
+          <boxGeometry args={m.args} />
+          <meshPhysicalMaterial
+            map={wood.map}
+            bumpMap={wood.bumpMap}
+            bumpScale={0.0018}
+            color="#3B2314"
+            roughness={0.5}
+            clearcoat={0.22}
+          />
+        </mesh>
+      ))}
+
+      {/* Mid-Century Spun-Brass & Frosted Opal Milk-Glass Drum Ceiling Fixture */}
+      <group position={[0, 4.55, 1.8]}>
         <mesh>
-          <cylinderGeometry args={[0.26, 0.26, 0.08, 24]} />
-          <meshStandardMaterial color="#2C221C" roughness={0.42} metalness={0.35} />
+          <cylinderGeometry args={[0.3, 0.28, 0.036, 32]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.86} />
         </mesh>
         <mesh position={[0, -0.042, 0]}>
-          <cylinderGeometry args={[0.22, 0.22, 0.02, 24]} />
-          <meshBasicMaterial color="#FFF6E0" />
+          <cylinderGeometry args={[0.265, 0.255, 0.055, 32]} />
+          <meshStandardMaterial color="#2A201A" roughness={0.38} metalness={0.45} />
+        </mesh>
+        <mesh position={[0, -0.068, 0]}>
+          <cylinderGeometry args={[0.242, 0.228, 0.032, 32]} />
+          <meshStandardMaterial
+            color="#FFF8E8"
+            emissive="#FFE8BE"
+            emissiveIntensity={0.88}
+            roughness={0.28}
+          />
+        </mesh>
+        <mesh position={[0, -0.088, 0]}>
+          <cylinderGeometry args={[0.018, 0.012, 0.014, 16]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
         </mesh>
       </group>
 
       {/* Mid-Century Walnut Study & Listening Desk */}
       <MidCenturyStudyDesk wood={wood} />
 
-      {/* Front Window Wall */}
+      {/* Front Matte Plaster Window Wall (Single Clean Sun-Facing Shadow Plane via FrontSide) */}
       <mesh geometry={frontWallGeo} position={[0, 0, -1.65]} castShadow receiveShadow>
         <meshStandardMaterial
           map={plaster.map}
           bumpMap={plaster.bumpMap}
-          bumpScale={0.0012}
+          bumpScale={0.0009}
+          roughnessMap={plaster.roughnessMap}
           color={wallTint}
-          roughness={0.9}
+          roughness={0.92}
           shadowSide={THREE.FrontSide}
         />
       </mesh>
 
-      {/* Left, Right & Back Walls */}
-      <mesh position={[-3.85, 2.3, 2.0]} castShadow receiveShadow>
+      {/* Left, Right & Back Matte Plaster Walls (receiveShadow only — zero VSM corner lines/blotches) */}
+      <mesh position={[-3.85, 2.3, 2.0]} receiveShadow>
         <boxGeometry args={[0.4, 5.2, 8.0]} />
         <meshStandardMaterial
           map={plaster.map}
           bumpMap={plaster.bumpMap}
-          bumpScale={0.0012}
+          bumpScale={0.0009}
+          roughnessMap={plaster.roughnessMap}
           color={wallTint}
-          roughness={0.9}
-          shadowSide={THREE.FrontSide}
+          roughness={0.92}
         />
       </mesh>
-      <mesh position={[3.85, 2.3, 2.0]} castShadow receiveShadow>
+      <mesh position={[3.85, 2.3, 2.0]} receiveShadow>
         <boxGeometry args={[0.4, 5.2, 8.0]} />
         <meshStandardMaterial
           map={plaster.map}
           bumpMap={plaster.bumpMap}
-          bumpScale={0.0012}
+          bumpScale={0.0009}
+          roughnessMap={plaster.roughnessMap}
           color={wallTint}
-          roughness={0.9}
-          shadowSide={THREE.FrontSide}
+          roughness={0.92}
         />
       </mesh>
-      <mesh position={[0, 2.3, 5.45]} castShadow receiveShadow>
+      <mesh position={[0, 2.3, 5.45]} receiveShadow>
         <boxGeometry args={[8.8, 5.2, 0.4]} />
         <meshStandardMaterial
           map={plaster.map}
           bumpMap={plaster.bumpMap}
-          bumpScale={0.0012}
+          bumpScale={0.0009}
+          roughnessMap={plaster.roughnessMap}
           color={wallTint}
-          roughness={0.9}
-          shadowSide={THREE.FrontSide}
+          roughness={0.92}
         />
       </mesh>
 
-      {/* Complete 4-Wall Wooden Baseboards */}
-      <mesh position={[0, 0.1, -1.23]} receiveShadow>
-        <boxGeometry args={[7.3, 0.12, 0.04]} />
-        <meshStandardMaterial color="#3E281B" roughness={0.6} />
-      </mesh>
-      <mesh position={[-3.63, 0.1, 2.0]} receiveShadow>
-        <boxGeometry args={[0.04, 0.12, 6.54]} />
-        <meshStandardMaterial color="#3E281B" roughness={0.6} />
-      </mesh>
-      <mesh position={[3.63, 0.1, 2.0]} receiveShadow>
-        <boxGeometry args={[0.04, 0.12, 6.54]} />
-        <meshStandardMaterial color="#3E281B" roughness={0.6} />
-      </mesh>
-      <mesh position={[-2.63, 0.1, 5.23]} receiveShadow>
-        <boxGeometry args={[2.04, 0.12, 0.04]} />
-        <meshStandardMaterial color="#3E281B" roughness={0.6} />
-      </mesh>
-      <mesh position={[1.85, 0.1, 5.23]} receiveShadow>
-        <boxGeometry args={[3.6, 0.12, 0.04]} />
-        <meshStandardMaterial color="#3E281B" roughness={0.6} />
-      </mesh>
+      {/* Clean Single-Tier Solid Walnut Baseboards Seamlessly Joined at All 4 Room Corners */}
+      {[
+        {
+          pos: [-3.631, 0.108, 2.0] as [number, number, number],
+          args: [0.038, 0.14, 6.502] as [number, number, number],
+        },
+        {
+          pos: [3.631, 0.108, 2.0] as [number, number, number],
+          args: [0.038, 0.14, 6.502] as [number, number, number],
+        },
+        {
+          pos: [0, 0.108, -1.231] as [number, number, number],
+          args: [7.226, 0.14, 0.038] as [number, number, number],
+        },
+        {
+          pos: [-2.611, 0.108, 5.231] as [number, number, number],
+          args: [2.004, 0.14, 0.038] as [number, number, number],
+        },
+        {
+          pos: [1.831, 0.108, 5.231] as [number, number, number],
+          args: [3.564, 0.14, 0.038] as [number, number, number],
+        },
+      ].map((b, idx) => (
+        <mesh key={`base-${idx}`} position={b.pos} receiveShadow>
+          <boxGeometry args={b.args} />
+          <meshStandardMaterial map={wood.map} color="#3E271A" roughness={0.54} />
+        </mesh>
+      ))}
 
-      {/* Modern 3-Panel Bedroom Door */}
+      {/* Architectural 3-Panel Bedroom Door & Light Switch */}
       <ModernBedroomDoor wood={wood} />
 
-      {/* 4 Customizable Framed Wall Posters */}
+      {/* 4 Museum-Framed Archival Wall Posters (Zero White Border) */}
       {config.posters[0] && (
         <FramedWallPoster
           poster={config.posters[0]}
           position={[-3.62, 2.35, 0.85]}
           rotation={[0, Math.PI / 2, 0]}
+          wood={wood}
         />
       )}
       {config.posters[1] && (
@@ -958,6 +1418,7 @@ export default function RoomDeskProps({
           poster={config.posters[1]}
           position={[-3.62, 2.35, 2.95]}
           rotation={[0, Math.PI / 2, 0]}
+          wood={wood}
         />
       )}
       {config.posters[2] && (
@@ -965,6 +1426,7 @@ export default function RoomDeskProps({
           poster={config.posters[2]}
           position={[3.62, 2.35, 3.25]}
           rotation={[0, -Math.PI / 2, 0]}
+          wood={wood}
         />
       )}
       {config.posters[3] && (
@@ -973,34 +1435,50 @@ export default function RoomDeskProps({
           position={[1.55, 2.35, 5.22]}
           rotation={[0, Math.PI, 0]}
           size={[0.92, 1.24]}
+          wood={wood}
         />
       )}
 
-      {/* Window Frame & Mullions */}
-      <mesh position={[-0.15, 1.58, -1.21]} castShadow receiveShadow>
-        <boxGeometry args={[3.16, 0.08, 0.34]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
-      <mesh position={[-0.15, 3.32, -1.23]} castShadow>
-        <boxGeometry args={[3.14, 0.08, 0.28]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
-      <mesh position={[-1.65, 2.45, -1.23]} castShadow>
-        <boxGeometry args={[0.08, 1.82, 0.28]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
-      <mesh position={[1.35, 2.45, -1.23]} castShadow>
-        <boxGeometry args={[0.08, 1.82, 0.28]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
-      <mesh position={[-0.15, 2.45, -1.22]} castShadow>
-        <boxGeometry args={[0.042, 1.7, 0.07]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
-      <mesh position={[-0.15, 2.45, -1.22]} castShadow>
-        <boxGeometry args={[2.96, 0.042, 0.07]} />
-        <meshStandardMaterial color="#3D2618" roughness={0.5} />
-      </mesh>
+      {/* Deep Recessed Solid-Walnut Casement Window Frame, Sill & Clean Mullions */}
+      <group>
+        <mesh position={[-0.15, 1.58, -1.19]} receiveShadow>
+          <boxGeometry args={[3.24, 0.072, 0.39]} />
+          <meshStandardMaterial
+            map={wood.map}
+            bumpMap={wood.bumpMap}
+            bumpScale={0.002}
+            color="#452B1B"
+            roughness={0.76}
+          />
+        </mesh>
+        <mesh position={[-0.15, 1.515, -1.23]} receiveShadow>
+          <boxGeometry args={[3.12, 0.062, 0.045]} />
+          <meshStandardMaterial map={wood.map} color="#3B2416" roughness={0.78} />
+        </mesh>
+
+        <mesh position={[-0.15, 3.33, -1.23]} receiveShadow>
+          <boxGeometry args={[3.22, 0.095, 0.29]} />
+          <meshStandardMaterial map={wood.map} color="#3D2618" roughness={0.76} />
+        </mesh>
+        <mesh position={[-1.66, 2.45, -1.23]} receiveShadow>
+          <boxGeometry args={[0.095, 1.84, 0.29]} />
+          <meshStandardMaterial map={wood.map} color="#3D2618" roughness={0.76} />
+        </mesh>
+        <mesh position={[1.36, 2.45, -1.23]} receiveShadow>
+          <boxGeometry args={[0.095, 1.84, 0.29]} />
+          <meshStandardMaterial map={wood.map} color="#3D2618" roughness={0.76} />
+        </mesh>
+
+        {/* Cross Mullions / Muntins (Only these cast the clean interior window cross shadow) */}
+        <mesh position={[-0.15, 2.45, -1.22]} castShadow receiveShadow>
+          <boxGeometry args={[0.046, 1.7, 0.075]} />
+          <meshStandardMaterial map={wood.map} color="#3D2618" roughness={0.78} />
+        </mesh>
+        <mesh position={[-0.15, 2.45, -1.22]} castShadow receiveShadow>
+          <boxGeometry args={[2.96, 0.046, 0.075]} />
+          <meshStandardMaterial map={wood.map} color="#3D2618" roughness={0.78} />
+        </mesh>
+      </group>
 
       <RainyWindowGlass
         weather={weather}
@@ -1008,39 +1486,40 @@ export default function RoomDeskProps({
         onHoverLabel={interactionLocked ? () => {} : onHoverLabel}
       />
 
-      {/* Slim Handcrafted Walnut & Brushed-Brass Architectural Studio Nameplate */}
+      {/* Handcrafted Walnut & Brushed-Brass Architectural Studio Nameplate */}
       <group position={[-0.15, 3.72, -1.236]}>
         <mesh castShadow receiveShadow>
           <boxGeometry args={[2.08, 0.44, 0.026]} />
-          <meshStandardMaterial
+          <meshPhysicalMaterial
             map={wood.map}
             bumpMap={wood.bumpMap}
             bumpScale={0.003}
             color="#4C2F1E"
-            roughness={0.56}
+            roughness={0.5}
+            clearcoat={0.24}
           />
         </mesh>
 
         <mesh position={[0, 0.224, 0.004]} castShadow>
           <boxGeometry args={[2.13, 0.026, 0.036]} />
-          <meshStandardMaterial color="#3A2215" roughness={0.52} />
+          <meshStandardMaterial color="#3A2215" roughness={0.48} />
         </mesh>
         <mesh position={[0, -0.224, 0.004]} castShadow>
           <boxGeometry args={[2.13, 0.026, 0.036]} />
-          <meshStandardMaterial color="#3A2215" roughness={0.52} />
+          <meshStandardMaterial color="#3A2215" roughness={0.48} />
         </mesh>
         <mesh position={[-1.052, 0, 0.004]} castShadow>
           <boxGeometry args={[0.026, 0.474, 0.036]} />
-          <meshStandardMaterial color="#3A2215" roughness={0.52} />
+          <meshStandardMaterial color="#3A2215" roughness={0.48} />
         </mesh>
         <mesh position={[1.052, 0, 0.004]} castShadow>
           <boxGeometry args={[0.026, 0.474, 0.036]} />
-          <meshStandardMaterial color="#3A2215" roughness={0.52} />
+          <meshStandardMaterial color="#3A2215" roughness={0.48} />
         </mesh>
 
         <mesh position={[0, 0, 0.014]}>
           <planeGeometry args={[2.04, 0.41]} />
-          <meshStandardMaterial map={plaqueTexture} roughness={0.54} metalness={0.12} />
+          <meshStandardMaterial map={plaqueTexture} roughness={0.48} metalness={0.18} />
         </mesh>
 
         {[
@@ -1050,23 +1529,33 @@ export default function RoomDeskProps({
           [0.96, -0.155],
         ].map(([px, py], idx) => (
           <mesh key={idx} position={[px, py, 0.017]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.009, 0.009, 0.007, 12]} />
-            <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+            <cylinderGeometry args={[0.009, 0.009, 0.008, 16]} />
+            <meshStandardMaterial color="#DFB66C" roughness={0.22} metalness={0.92} />
           </mesh>
         ))}
       </group>
 
-      <ModernStudioSpeaker position={[-1.98, 1.48, -0.78]} rotationY={0.34} wood={wood} />
-      <ModernStudioSpeaker position={[2.02, 1.48, -0.78]} rotationY={-0.34} wood={wood} />
+      <ModernStudioSpeaker
+        position={[-1.98, 1.48, -0.78]}
+        rotationY={0.34}
+        wood={wood}
+        brushedMetal={brushedMetal}
+      />
+      <ModernStudioSpeaker
+        position={[2.02, 1.48, -0.78]}
+        rotationY={-0.34}
+        wood={wood}
+        brushedMetal={brushedMetal}
+      />
 
       <ArticulatedDeskLamp
         lampOn={lampOn}
         locked={interactionLocked}
+        wood={wood}
         onToggleLamp={onToggleLamp}
         onHoverLabel={onHoverLabel}
       />
 
-      {/* Realistic Hollow Stoneware Coffee Mug with Espresso Crema & GLSL Curling Steam */}
       <ArtisanCoffeeMug wood={wood} />
     </group>
   );

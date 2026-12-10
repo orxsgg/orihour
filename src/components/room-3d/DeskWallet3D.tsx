@@ -19,6 +19,70 @@ interface DeskWallet3DProps {
   onHoverLabel: (label: string | null) => void;
 }
 
+let cachedEmvChipTex: THREE.CanvasTexture | null = null;
+function getEmvChipTexture(): THREE.CanvasTexture {
+  if (cachedEmvChipTex) return cachedEmvChipTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  const g = ctx.createLinearGradient(0, 0, 128, 96);
+  g.addColorStop(0, '#F3D894');
+  g.addColorStop(0.5, '#D4AA63');
+  g.addColorStop(1, '#B3863E');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 96);
+
+  ctx.strokeStyle = 'rgba(42, 26, 10, 0.62)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, 120, 88);
+  ctx.beginPath();
+  ctx.roundRect(42, 22, 44, 52, 8);
+  ctx.stroke();
+  for (const y of [32, 64]) {
+    ctx.beginPath();
+    ctx.moveTo(4, y);
+    ctx.lineTo(42, y);
+    ctx.moveTo(86, y);
+    ctx.lineTo(124, y);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedEmvChipTex = tex;
+  return tex;
+}
+
+let cachedBanknoteTex: THREE.CanvasTexture | null = null;
+function getBanknoteEdgeTexture(): THREE.CanvasTexture {
+  if (cachedBanknoteTex) return cachedBanknoteTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#EAE3D0';
+  ctx.fillRect(0, 0, 512, 64);
+  ctx.strokeStyle = 'rgba(54, 78, 58, 0.45)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, 492, 44);
+  ctx.strokeStyle = 'rgba(54, 78, 58, 0.28)';
+  ctx.lineWidth = 1.5;
+  for (let x = 18; x < 494; x += 14) {
+    ctx.beginPath();
+    ctx.arc(x, 32, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  cachedBanknoteTex = tex;
+  return tex;
+}
+
 const WALLET_EMISSIVE_WEIGHTS: Record<string, number> = {
   openSpine: 0.36,
   closedSpine: 0.32,
@@ -58,17 +122,46 @@ function normalizeShapeUVs(
   minX: number,
   maxX: number,
   minY: number,
-  maxY: number
+  maxY: number,
+  invertU = false
 ) {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const uvs = new Float32Array(pos.count * 2);
   const dx = Math.max(0.0001, maxX - minX);
   const dy = Math.max(0.0001, maxY - minY);
   for (let i = 0; i < pos.count; i++) {
-    uvs[i * 2] = (pos.getX(i) - minX) / dx;
+    const rawU = (pos.getX(i) - minX) / dx;
+    uvs[i * 2] = invertU ? 1 - rawU : rawU;
     uvs[i * 2 + 1] = (pos.getY(i) - minY) / dy;
   }
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+/**
+ * Creates a proper -Z facing geometry with outward normals and left-to-right UVs
+ * when viewed from the -Z side (or from above when folded 180 deg around Y).
+ */
+function createBackFacingShapeGeo(
+  shape: THREE.Shape,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number
+): THREE.ShapeGeometry {
+  const geo = new THREE.ShapeGeometry(shape, 14);
+  const index = geo.getIndex();
+  if (index) {
+    const arr = index.array as Uint16Array | Uint32Array;
+    for (let i = 0; i < arr.length; i += 3) {
+      const tmp = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = tmp;
+    }
+    index.needsUpdate = true;
+  }
+  normalizeShapeUVs(geo, minX, maxX, minY, maxY, true);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function createCleanRoundedShape(
@@ -117,9 +210,6 @@ function createScallopedPocketShape(w: number, h: number, dipDepth = 0.0085): TH
   return s;
 }
 
-/**
- * Concave (cekung) leather spine bridge along the center back fold of an open bifold wallet.
- */
 function createConcaveSpineGeometry(height: number): THREE.BufferGeometry {
   const halfW = 0.0145;
   const outerEdgeBack = 0.0102;
@@ -165,9 +255,6 @@ function createConcaveSpineGeometry(height: number): THREE.BufferGeometry {
   return geo;
 }
 
-/**
- * Supple rounded C-fold spine wrapping the folded edge when the wallet is closed.
- */
 function createClosedFoldSpineGeometry(height: number): THREE.BufferGeometry {
   const extrudeH = height - 0.005;
   const profile = new THREE.Shape();
@@ -222,7 +309,6 @@ export default function DeskWallet3D({
     matRefs.current[key] = mat;
   };
 
-  // Always clear hover state when wallet opens or closes so it never pops up on landing
   useEffect(() => {
     setHovered(false);
   }, [isOpen]);
@@ -248,6 +334,8 @@ export default function DeskWallet3D({
   }, [owner.avatarUrl]);
 
   const leather = useMemo(() => createLeatherPbr(), []);
+  const emvChipTex = useMemo(() => getEmvChipTexture(), []);
+  const banknoteTex = useMemo(() => getBanknoteEdgeTexture(), []);
   const frontCoverTex = useMemo(() => createWalletCoverTexture('ORIHOUR'), []);
   const backCoverTex = useMemo(() => createWalletCoverTexture(''), []);
   const leftIntTex = useMemo(() => createWalletInteriorTexture('left'), []);
@@ -306,6 +394,22 @@ export default function DeskWallet3D({
     const leftFaceGeo = new THREE.ShapeGeometry(leftShape, 14);
     normalizeShapeUVs(leftFaceGeo, -W, -spineHalfGap, -H * 0.5, H * 0.5);
 
+    // Proper outward -Z facing outer covers so embossed text is never mirrored
+    const rightBackFaceGeo = createBackFacingShapeGeo(
+      rightShape,
+      spineHalfGap,
+      W,
+      -H * 0.5,
+      H * 0.5
+    );
+    const leftBackFaceGeo = createBackFacingShapeGeo(
+      leftShape,
+      -W,
+      -spineHalfGap,
+      -H * 0.5,
+      H * 0.5
+    );
+
     const frameW = W - 0.016;
     const frameH = H - 0.014;
     const frameShape = createCleanRoundedShape(
@@ -331,7 +435,7 @@ export default function DeskWallet3D({
     hole.lineTo(winX + winW, winY + winH - hr);
     hole.quadraticCurveTo(winX + winW, winY + winH, winX + winW - hr, winY + winH);
     hole.lineTo(winX + hr, winY + winH);
-    hole.quadraticCurveTo(winX, winY + winH, winX, winY + winH - hr);
+    hole.quadraticCurveTo(winX, winY + winH, xSafe(winX), winY + winH - hr);
     hole.lineTo(winX, winY + hr);
     hole.quadraticCurveTo(winX, winY, winX + hr, winY);
     hole.closePath();
@@ -403,6 +507,8 @@ export default function DeskWallet3D({
       leftPanelGeo,
       rightFaceGeo,
       leftFaceGeo,
+      rightBackFaceGeo,
+      leftBackFaceGeo,
       idWindowFrameGeo,
       pocketGeo,
       bottomPocketGeo,
@@ -446,8 +552,6 @@ export default function DeskWallet3D({
     const bobWeight = smoothstepRange(0.86, 1.0, p);
     const idleBob = Math.sin(elapsedRef.current * 1.5) * 0.0018 * bobWeight;
 
-    // Pencahayaan terisolasi khusus dompet: menyala mulus saat terangkat,
-    // tetap konsisten selama terbuka & melipat turun, lalu padam halus saat mendarat di meja.
     const targetLight = smoothstepRange(0.02, 0.22, p) * lightBoostRef.current;
     currentLightRef.current += (targetLight - currentLightRef.current) * Math.min(1, dt * 14);
     const intensityScale = currentLightRef.current;
@@ -537,7 +641,7 @@ export default function DeskWallet3D({
       )}
 
       <group ref={centerShiftRef} position={[-W * 0.5, 0, 0]}>
-        {/* Realistic Concave (Cekung) Back Leather Spine Fold when Open */}
+        {/* Concave Back Leather Spine Fold when Open */}
         <mesh
           ref={openSpineRef}
           visible={false}
@@ -550,17 +654,17 @@ export default function DeskWallet3D({
             ref={bindMat('openSpine')}
             map={leather.map}
             bumpMap={leather.bumpMap}
-            bumpScale={0.0035}
+            bumpScale={0.0013}
             roughnessMap={leather.roughnessMap}
             color="#351E12"
             emissive="#351E12"
             emissiveMap={leather.map}
             emissiveIntensity={0}
-            roughness={0.7}
+            roughness={0.62}
           />
         </mesh>
 
-        {/* Supple Rounded C-Fold Leather Spine when Closed on Desk */}
+        {/* Rounded C-Fold Leather Spine when Closed on Desk */}
         <mesh
           ref={closedSpineRef}
           geometry={geos.closedSpineGeo}
@@ -572,13 +676,13 @@ export default function DeskWallet3D({
             ref={bindMat('closedSpine')}
             map={leather.map}
             bumpMap={leather.bumpMap}
-            bumpScale={0.0035}
+            bumpScale={0.0013}
             roughnessMap={leather.roughnessMap}
             color="#382013"
             emissive="#382013"
             emissiveMap={leather.map}
             emissiveIntensity={0}
-            roughness={0.68}
+            roughness={0.6}
           />
         </mesh>
 
@@ -589,30 +693,26 @@ export default function DeskWallet3D({
               ref={bindMat('rightPanel')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.004}
+              bumpScale={0.0014}
               roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.68}
+              roughness={0.6}
             />
           </mesh>
 
-          <mesh
-            geometry={geos.rightFaceGeo}
-            position={[0, 0, -0.0103]}
-            rotation={[0, Math.PI, 0]}
-            scale={[-1, 1, 1]}
-          >
+          <mesh geometry={geos.rightBackFaceGeo} position={[0, 0, -0.0103]}>
             <meshStandardMaterial
               ref={bindMat('backCover')}
               map={backCoverTex}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={backCoverTex}
               emissiveIntensity={0}
-              roughness={0.64}
+              roughness={0.56}
             />
           </mesh>
 
@@ -621,11 +721,12 @@ export default function DeskWallet3D({
               ref={bindMat('rightInterior')}
               map={rightIntTex}
               bumpMap={leather.bumpMap}
-              bumpScale={0.002}
+              bumpScale={0.0009}
+              roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={rightIntTex}
               emissiveIntensity={0}
-              roughness={0.74}
+              roughness={0.62}
             />
           </mesh>
 
@@ -633,20 +734,24 @@ export default function DeskWallet3D({
             <boxGeometry args={[W * 0.8, 0.018, 0.0018]} />
             <meshStandardMaterial
               ref={bindMat('bill1')}
-              color="#DFD8C5"
+              map={banknoteTex}
+              color="#E5DEC9"
               emissive="#DFD8C5"
+              emissiveMap={banknoteTex}
               emissiveIntensity={0}
-              roughness={0.88}
+              roughness={0.86}
             />
           </mesh>
           <mesh position={[rightCenterX + 0.003, H * 0.48, -0.0055]} rotation={[0, 0, 0.01]}>
             <boxGeometry args={[W * 0.78, 0.016, 0.0016]} />
             <meshStandardMaterial
               ref={bindMat('bill2')}
-              color="#CCD6C8"
+              map={banknoteTex}
+              color="#CED9CA"
               emissive="#CCD6C8"
+              emissiveMap={banknoteTex}
               emissiveIntensity={0}
-              roughness={0.88}
+              roughness={0.86}
             />
           </mesh>
 
@@ -730,12 +835,13 @@ export default function DeskWallet3D({
               ref={bindMat('idFrame')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               color="#472B1C"
               emissive="#472B1C"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.66}
+              roughness={0.58}
             />
           </mesh>
         </group>
@@ -747,30 +853,27 @@ export default function DeskWallet3D({
               ref={bindMat('leftPanel')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.004}
+              bumpScale={0.0014}
               roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.68}
+              roughness={0.6}
             />
           </mesh>
 
-          <mesh
-            geometry={geos.leftFaceGeo}
-            position={[0, 0, -0.0148]}
-            rotation={[0, Math.PI, 0]}
-            scale={[-1, 1, 1]}
-          >
+          {/* Outer Embossed Cover (Proper Non-Mirrored UVs in Both Closed & Open Back Views) */}
+          <mesh geometry={geos.leftBackFaceGeo} position={[0, 0, -0.0148]}>
             <meshStandardMaterial
               ref={bindMat('frontCover')}
               map={frontCoverTex}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={frontCoverTex}
               emissiveIntensity={0}
-              roughness={0.62}
+              roughness={0.55}
             />
           </mesh>
 
@@ -779,11 +882,12 @@ export default function DeskWallet3D({
               ref={bindMat('leftInterior')}
               map={leftIntTex}
               bumpMap={leather.bumpMap}
-              bumpScale={0.002}
+              bumpScale={0.0009}
+              roughnessMap={leather.roughnessMap}
               emissive="#FFF5E6"
               emissiveMap={leftIntTex}
               emissiveIntensity={0}
-              roughness={0.74}
+              roughness={0.62}
             />
           </mesh>
 
@@ -791,33 +895,36 @@ export default function DeskWallet3D({
             <boxGeometry args={[W * 0.78, 0.018, 0.0018]} />
             <meshStandardMaterial
               ref={bindMat('bill3')}
-              color="#DFD8C5"
+              map={banknoteTex}
+              color="#E5DEC9"
               emissive="#DFD8C5"
+              emissiveMap={banknoteTex}
               emissiveIntensity={0}
-              roughness={0.88}
+              roughness={0.86}
             />
           </mesh>
 
-          {/* Top Peeking Card */}
+          {/* Top Peeking Anodized Metal Card + Gold EMV Chip */}
           <mesh geometry={geos.cardGeo} position={[leftCenterX, 0.044, -0.0036]}>
             <meshStandardMaterial
               ref={bindMat('topCard')}
-              color="#1F222A"
+              color="#1E2129"
               emissive="#1F222A"
               emissiveIntensity={0}
-              roughness={0.42}
-              metalness={0.22}
+              roughness={0.36}
+              metalness={0.34}
             />
           </mesh>
           <mesh position={[leftCenterX - 0.054, 0.053, -0.0022]}>
             <boxGeometry args={[0.022, 0.015, 0.0005]} />
             <meshStandardMaterial
               ref={bindMat('topChip')}
-              color="#D4AA63"
-              emissive="#D4AA63"
+              map={emvChipTex}
+              emissive="#FFF0D0"
+              emissiveMap={emvChipTex}
               emissiveIntensity={0}
-              roughness={0.28}
-              metalness={0.82}
+              roughness={0.24}
+              metalness={0.86}
             />
           </mesh>
 
@@ -827,12 +934,13 @@ export default function DeskWallet3D({
               ref={bindMat('pocket1')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               color="#4B2E1E"
               emissive="#4B2E1E"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.66}
+              roughness={0.58}
             />
           </mesh>
 
@@ -863,12 +971,13 @@ export default function DeskWallet3D({
               ref={bindMat('pocket2')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               color="#402618"
               emissive="#402618"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.68}
+              roughness={0.6}
             />
           </mesh>
 
@@ -882,12 +991,13 @@ export default function DeskWallet3D({
               ref={bindMat('pocket3')}
               map={leather.map}
               bumpMap={leather.bumpMap}
-              bumpScale={0.003}
+              bumpScale={0.0012}
+              roughnessMap={leather.roughnessMap}
               color="#4C2E1E"
               emissive="#4C2E1E"
               emissiveMap={leather.map}
               emissiveIntensity={0}
-              roughness={0.65}
+              roughness={0.58}
             />
           </mesh>
           <mesh position={[-W + 0.028, -0.06, 0.006]} rotation={[Math.PI / 2, 0, 0]}>
@@ -905,4 +1015,8 @@ export default function DeskWallet3D({
       </group>
     </group>
   );
+}
+
+function xSafe(v: number): number {
+  return v;
 }

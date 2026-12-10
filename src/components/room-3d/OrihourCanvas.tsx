@@ -71,7 +71,6 @@ const CAMERA_RIG: Record<
   WALLET: { pos: [-0.52, 2.04, 0.96], target: [-0.52, 1.97, 0.38] },
 };
 
-// Durasi dan kurva easing disamakan dengan animasi pembukaan dompet (0.92s easeInOutCubic)
 const CAMERA_TRANSITION_DURATION = 0.92;
 
 function easeInOutCubic(x: number): number {
@@ -81,10 +80,6 @@ function easeInOutCubic(x: number): number {
 
 const NOOP = () => {};
 
-/**
- * Compiles shaders behind the curtain and waits for 3 consecutive smooth frames
- * (or 14 frames max) so the opening reveal never stutters.
- */
 function SceneReadyNotifier({ onReady }: { onReady?: () => void }) {
   const { gl, scene, camera } = useThree();
   const totalFrames = useRef(0);
@@ -241,7 +236,7 @@ function SceneContents(props: OrihourCanvasProps) {
 
   const lampTarget = useMemo(() => {
     const obj = new THREE.Object3D();
-    obj.position.set(1.16, 1.48, -0.02);
+    obj.position.set(1.22, 1.48, -0.05);
     return obj;
   }, []);
 
@@ -251,10 +246,8 @@ function SceneContents(props: OrihourCanvasProps) {
     return obj;
   }, []);
 
-  // VSM Gaussian blur radius softly diffuses diagonal sunlight edges with zero stair-stepping
-  const sunShadowRadius = weather === 'CLOUDY' ? 5.2 : weather === 'RAIN' ? 5.8 : 3.6;
+  const sunShadowRadius = weather === 'CLOUDY' ? 8.2 : weather === 'RAIN' ? 9.0 : 6.5;
 
-  // Intensitas cahaya khusus dompet (lebih kuat saat malam, lebih halus saat siang)
   const walletLightBoost = atmosphere.isNightHud ? (lampOn ? 1.0 : 1.18) : 0.55;
 
   return (
@@ -265,123 +258,151 @@ function SceneContents(props: OrihourCanvasProps) {
       <SceneReadyNotifier onReady={props.onSceneReady} />
       <CameraOrbitRig focus={props.cameraFocus} isEntryMode={Boolean(props.isEntryMode)} />
 
-      {/* Balanced Warm Interior IBL */}
-      <Environment resolution={128} environmentIntensity={atmosphere.envIntensity * 0.72}>
+      {/* Balanced Soft Interior IBL */}
+      <Environment resolution={256} environmentIntensity={atmosphere.envIntensity * 0.68}>
         <Lightformer
           form="rect"
-          intensity={0.75}
-          color="#F5EFE6"
-          position={[0, 2.5, -5]}
-          scale={[6, 3.5, 1]}
+          intensity={atmosphere.isNightHud ? 0.45 : 1.15}
+          color={atmosphere.skyHorizon}
+          position={[-0.15, 2.6, -2.6]}
+          scale={[3.0, 1.75, 1]}
+        />
+        <Lightformer
+          form="circle"
+          intensity={Math.max(0.22, atmosphere.sunIntensity * 0.65)}
+          color={atmosphere.sunColor}
+          position={[atmosphere.sunLightPosition[0] * 0.42, 3.4, -3.8]}
+          scale={1.35}
         />
         <Lightformer
           form="rect"
-          intensity={0.7}
+          intensity={0.55}
           color="#F3ECE2"
           position={[0, 2.5, 6]}
           rotation={[0, Math.PI, 0]}
-          scale={[6, 3.5, 1]}
+          scale={[6.5, 3.6, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={0.65}
-          color="#F3ECE2"
+          intensity={0.48}
+          color="#F1E9DE"
           position={[-5, 2.5, 1.5]}
           rotation={[0, Math.PI / 2, 0]}
           scale={[6, 3.5, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={0.65}
-          color="#F3ECE2"
+          intensity={0.48}
+          color="#F1E9DE"
           position={[5, 2.5, 1.5]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[6, 3.5, 1]}
         />
         <Lightformer
           form="circle"
-          intensity={lampOn ? 2.6 : 0.3}
-          color="#FFC87A"
-          position={[2.1, 2.3, 0.0]}
-          scale={1.8}
+          intensity={lampOn ? 2.8 : 0.15}
+          color="#FFC370"
+          position={[1.86, 2.16, -0.24]}
+          scale={1.25}
         />
         <Lightformer
           form="rect"
-          intensity={0.8}
-          color="#F7F0E4"
-          position={[0, 4.4, 2.0]}
+          intensity={0.65}
+          color="#F7EFE2"
+          position={[0, 4.5, 1.8]}
           rotation={[Math.PI / 2, 0, 0]}
-          scale={[5, 5, 1]}
+          scale={[5.4, 5.4, 1]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={0.22}
+          color="#3A2316"
+          position={[0, -0.5, 1.4]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={[6, 6, 1]}
         />
       </Environment>
 
       <hemisphereLight
-        args={[atmosphere.roomFillColor, atmosphere.hemiGround, atmosphere.hemiIntensity * 0.92]}
+        args={[atmosphere.roomFillColor, atmosphere.hemiGround, atmosphere.hemiIntensity * 0.94]}
       />
 
+      {/* Overhead Room Ambient Fill */}
       <pointLight
         position={[0.0, 4.1, 1.8]}
         color={atmosphere.roomFillColor}
-        intensity={atmosphere.roomFillIntensity * 11}
+        intensity={atmosphere.roomFillIntensity * 11.2}
         distance={14}
         decay={1.45}
       />
 
-      {/* Full-Room VSM Sunlight Shadow */}
+      {/* Wide-Frustum Smooth VSM Sunlight Shadow */}
       <primitive object={sunTarget} />
       <directionalLight
         position={atmosphere.sunLightPosition}
         target={sunTarget}
         color={atmosphere.sunColor}
-        intensity={atmosphere.sunIntensity * 0.68}
+        intensity={atmosphere.sunIntensity * 0.72}
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[2048, 2048]}
         shadow-radius={sunShadowRadius}
-        shadow-blurSamples={12}
-        shadow-camera-left={-7.2}
-        shadow-camera-right={7.2}
-        shadow-camera-top={6.2}
-        shadow-camera-bottom={-4.2}
-        shadow-camera-near={1}
-        shadow-camera-far={32}
-        shadow-bias={-0.00015}
-        shadow-normalBias={0.015}
+        shadow-blurSamples={24}
+        shadow-camera-left={-6.0}
+        shadow-camera-right={6.0}
+        shadow-camera-top={5.4}
+        shadow-camera-bottom={-4.4}
+        shadow-camera-near={3}
+        shadow-camera-far={28}
+        shadow-bias={-0.0002}
+        shadow-normalBias={0.02}
       />
 
-      {/* Desk Lamp Spotlight */}
+      {/* Desk-Scoped Smooth VSM Lamp Spotlight (Falls off cleanly before reaching the floor) */}
       <primitive object={lampTarget} />
       <spotLight
         position={[1.68, 2.01, -0.28]}
         target={lampTarget}
         color="#FFB85C"
-        intensity={lampOn ? 7.2 : 0}
-        distance={7.5}
-        angle={Math.PI * 0.42}
-        penumbra={0.72}
+        intensity={lampOn ? 7.8 : 0}
+        distance={2.2}
+        angle={Math.PI * 0.28}
+        penumbra={0.95}
         castShadow
-        shadow-mapSize={[512, 512]}
-        shadow-radius={2.8}
-        shadow-blurSamples={8}
-        shadow-bias={-0.0002}
-        shadow-normalBias={0.015}
+        shadow-mapSize={[2048, 2048]}
+        shadow-radius={6.5}
+        shadow-blurSamples={22}
+        shadow-bias={-0.00018}
+        shadow-normalBias={0.02}
       />
       <pointLight
         position={[1.67, 1.98, -0.27]}
         color="#FFAE42"
         intensity={lampOn ? 1.25 : 0}
-        distance={4.0}
+        distance={1.75}
       />
 
-      {/* Baked ContactShadows (frames={1} keeps FPS smooth) */}
+      {/* Baked Desktop ContactShadows */}
       <ContactShadows
         frames={1}
-        position={[0.05, 1.483, -0.39]}
-        opacity={0.48}
-        scale={5.4}
-        blur={1.8}
-        far={1.4}
+        position={[0.05, 1.4825, -0.38]}
+        opacity={0.56}
+        scale={5.2}
+        blur={1.6}
+        far={1.35}
+        resolution={512}
+        color="#160D07"
+      />
+
+      {/* Baked Hardwood Floor ContactShadows under Desk Legs & Rug */}
+      <ContactShadows
+        frames={1}
+        position={[0.02, 0.049, 0.35]}
+        opacity={0.44}
+        scale={6.4}
+        blur={2.2}
+        far={1.65}
         resolution={256}
-        color="#1A110B"
+        color="#140B06"
       />
 
       <WindowWorld
@@ -463,7 +484,7 @@ export default function OrihourCanvas(props: OrihourCanvasProps) {
     <Canvas
       frameloop={props.paused ? 'never' : 'always'}
       shadows="variance"
-      dpr={[1, 1.35]}
+      dpr={[1, 1.5]}
       camera={{ position: CAMERA_RIG.ENTRY.pos, fov: 46, near: 0.1, far: 120 }}
       gl={{
         antialias: true,

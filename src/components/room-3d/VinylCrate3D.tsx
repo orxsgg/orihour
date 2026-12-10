@@ -63,6 +63,10 @@ function RackSleeveItem({
   onHoverLabel: (label: string | null) => void;
 }) {
   const meshRef = useRef<THREE.Mesh>(null);
+  const initializedRef = useRef(false);
+  const targetZRef = useRef(baseZ);
+  targetZRef.current = baseZ;
+
   const [hovered, setHovered] = useState(false);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
 
@@ -94,30 +98,33 @@ function RackSleeveItem({
     }
   }, [disabled, hidden]);
 
-  // Immediately seat hidden sleeves at their exact target slot so unhiding NEVER causes a jump
+  // Snap ONLY on initial mount or while hidden (so visible rack sleeves glide smoothly when baseZ shifts)
   useLayoutEffect(() => {
-    if (hidden && meshRef.current) {
+    if (!meshRef.current) return;
+    if (!initializedRef.current || hidden) {
       meshRef.current.position.set(0, SLEEVE_BASE_Y, baseZ);
+      initializedRef.current = true;
     }
   }, [hidden, baseZ]);
 
   useFrame((_, delta) => {
     if (!meshRef.current) return;
     if (hidden) {
-      meshRef.current.position.set(0, SLEEVE_BASE_Y, baseZ);
+      meshRef.current.position.set(0, SLEEVE_BASE_Y, targetZRef.current);
       return;
     }
     const dt = Math.min(delta, 0.05);
     const targetY = SLEEVE_BASE_Y + (hovered && !disabled ? 0.13 : 0);
-    meshRef.current.position.y += (targetY - meshRef.current.position.y) * dt * 10;
-    meshRef.current.position.z += (baseZ - meshRef.current.position.z) * dt * 9;
+    const yAlpha = 1 - Math.exp(-10 * dt);
+    const zAlpha = 1 - Math.exp(-7.5 * dt);
+    meshRef.current.position.y += (targetY - meshRef.current.position.y) * yAlpha;
+    meshRef.current.position.z += (targetZRef.current - meshRef.current.position.z) * zAlpha;
   });
 
   return (
     <mesh
       ref={meshRef}
       visible={!hidden}
-      position={[0, SLEEVE_BASE_Y, baseZ]}
       rotation={[-0.08, 0, 0]}
       castShadow
       receiveShadow
@@ -144,7 +151,23 @@ function RackSleeveItem({
       }}
     >
       <boxGeometry args={[0.6, 0.6, 0.015]} />
-      <meshStandardMaterial map={texture} roughness={0.4} metalness={0.05} />
+      <meshPhysicalMaterial
+        map={texture}
+        roughness={0.42}
+        metalness={0.03}
+        clearcoat={0.2}
+        clearcoatRoughness={0.36}
+      />
+      <mesh position={[0.299, 0, 0]}>
+        <boxGeometry args={[0.005, 0.576, 0.0105]} />
+        <meshStandardMaterial color="#EFE7D6" roughness={0.86} />
+      </mesh>
+      <mesh position={[0.048, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry
+          args={[0.258, 0.258, 0.0036, 36, 1, false, Math.PI * 0.36, Math.PI * 0.28]}
+        />
+        <meshStandardMaterial color="#0D0F14" roughness={0.24} metalness={0.18} />
+      </mesh>
     </mesh>
   );
 }
@@ -161,6 +184,25 @@ export default function VinylCrate3D({
 }: VinylCrate3DProps) {
   const wood = useMemo(() => createWalnutWoodPbr(), []);
   const prevActiveRef = useRef<string | null>(activeVinylId);
+
+  const sideHoopGeo = useMemo(() => {
+    const curve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0, 0.032, 0.292),
+        new THREE.Vector3(0, 0.255, 0.292),
+        new THREE.Vector3(0, 0.285, 0.268),
+        new THREE.Vector3(0, 0.392, -0.268),
+        new THREE.Vector3(0, 0.372, -0.294),
+        new THREE.Vector3(0, 0.032, -0.294),
+      ],
+      false,
+      'centripetal',
+      0.25
+    );
+    return new THREE.TubeGeometry(curve, 36, 0.008, 12, false);
+  }, []);
+
+  useEffect(() => () => sideHoopGeo.dispose(), [sideHoopGeo]);
 
   const rackSignature = useMemo(
     () => vinyls.map((v) => `${v.id}:${v.rackSlot ?? ''}`).join('|'),
@@ -215,7 +257,6 @@ export default function VinylCrate3D({
   const count = rackVinyls.length;
   const { spacing, startZ } = computeSlotStartZ(count);
 
-  // Publish exact world coordinates of the backmost slot (idx 0) after swap so Turntable3D lands seamlessly
   useLayoutEffect(() => {
     if (!returnSlotTargetRef) return;
 
@@ -248,66 +289,103 @@ export default function VinylCrate3D({
 
   return (
     <group position={[CRATE_POS_X, CRATE_POS_Y, CRATE_POS_Z]} rotation={[0, CRATE_ROT_Y, 0]}>
-      {/* Modern Low-Profile Walnut Base Platform */}
-      <mesh position={[0, 0.016, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.66, 0.032, 0.64]} />
-        <meshStandardMaterial
+      {/* Brass Isolation Feet Underneath Walnut Plinth */}
+      {[
+        [-0.28, 0.003, -0.26],
+        [0.28, 0.003, -0.26],
+        [-0.28, 0.003, 0.26],
+        [0.28, 0.003, 0.26],
+      ].map(([fx, fy, fz], idx) => (
+        <mesh key={idx} position={[fx, fy, fz]}>
+          <cylinderGeometry args={[0.022, 0.024, 0.006, 16]} />
+          <meshStandardMaterial color="#C89B54" roughness={0.28} metalness={0.88} />
+        </mesh>
+      ))}
+
+      {/* Handcrafted Solid Walnut Base Platform */}
+      <mesh position={[0, 0.02, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.668, 0.028, 0.648]} />
+        <meshPhysicalMaterial
           map={wood.map}
           bumpMap={wood.bumpMap}
-          bumpScale={0.006}
+          bumpScale={0.0035}
+          roughnessMap={wood.roughnessMap}
           roughness={0.44}
+          clearcoat={0.26}
+          clearcoatRoughness={0.36}
         />
       </mesh>
+      <mesh position={[0, 0.0346, 0]} receiveShadow>
+        <boxGeometry args={[0.56, 0.002, 0.56]} />
+        <meshStandardMaterial color="#2C1D15" roughness={0.94} />
+      </mesh>
+      {[-0.2, -0.1, 0, 0.1, 0.2].map((gz, idx) => (
+        <mesh key={idx} position={[0, 0.036, gz]}>
+          <boxGeometry args={[0.54, 0.0022, 0.006]} />
+          <meshStandardMaterial color="#42291A" roughness={0.62} />
+        </mesh>
+      ))}
 
-      {/* Matte-Black Minimalist Steel Side Frames */}
+      {/* Continuous Bent Matte-Steel Side Frame Hoops + Machined Brass Base Ferrules */}
       {[-0.326, 0.326].map((x, idx) => (
         <group key={idx} position={[x, 0, 0]}>
-          <mesh position={[0, 0.15, 0.295]} castShadow>
-            <cylinderGeometry args={[0.0075, 0.0075, 0.27, 12]} />
-            <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
+          <mesh geometry={sideHoopGeo} castShadow>
+            <meshStandardMaterial color="#191C23" roughness={0.3} metalness={0.86} />
           </mesh>
-          <mesh position={[0, 0.21, -0.295]} castShadow>
-            <cylinderGeometry args={[0.0075, 0.0075, 0.39, 12]} />
-            <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
+          <mesh position={[0, 0.125, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.006, 0.006, 0.585, 12]} />
+            <meshStandardMaterial color="#191C23" roughness={0.3} metalness={0.86} />
           </mesh>
-          <mesh position={[0, 0.34, 0]} rotation={[Math.PI / 2 + 0.19, 0, 0]} castShadow>
-            <cylinderGeometry args={[0.0075, 0.0075, 0.6, 12]} />
-            <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
-          </mesh>
-          <mesh position={[0, 0.12, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.006, 0.006, 0.59, 10]} />
-            <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
-          </mesh>
+          {[0.292, -0.294].map((fz, fIdx) => (
+            <mesh key={fIdx} position={[0, 0.041, fz]}>
+              <cylinderGeometry args={[0.0125, 0.014, 0.015, 16]} />
+              <meshStandardMaterial color="#C89B54" roughness={0.24} metalness={0.9} />
+            </mesh>
+          ))}
         </group>
       ))}
 
-      {/* Minimalist Back Support Crossbars */}
-      <mesh position={[0, 0.395, -0.295]} rotation={[0, 0, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[0.0075, 0.0075, 0.66, 12]} />
-        <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
+      {/* Rear Welded Steel Crossbars */}
+      <mesh position={[0, 0.382, -0.294]} rotation={[0, 0, Math.PI / 2]} castShadow>
+        <cylinderGeometry args={[0.0078, 0.0078, 0.652, 12]} />
+        <meshStandardMaterial color="#191C23" roughness={0.3} metalness={0.86} />
       </mesh>
-      <mesh position={[0, 0.2, -0.295]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.0065, 0.0065, 0.66, 12]} />
-        <meshStandardMaterial color="#17191F" roughness={0.32} metalness={0.85} />
+      <mesh position={[0, 0.195, -0.294]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.0065, 0.0065, 0.652, 12]} />
+        <meshStandardMaterial color="#191C23" roughness={0.3} metalness={0.86} />
       </mesh>
 
-      {/* Brushed Brass Front Accent Trim + Clear Tempered Acrylic Front Guard */}
-      <mesh position={[0, 0.038, 0.308]}>
-        <boxGeometry args={[0.64, 0.011, 0.012]} />
-        <meshStandardMaterial color="#C89B54" roughness={0.26} metalness={0.88} />
+      {/* Brushed Brass Lower Retainer Channel + Beveled Tempered Glass Front Guard */}
+      <mesh position={[0, 0.041, 0.308]} castShadow>
+        <boxGeometry args={[0.642, 0.014, 0.015]} />
+        <meshStandardMaterial color="#C89B54" roughness={0.25} metalness={0.9} />
       </mesh>
-      <mesh position={[0, 0.135, 0.308]}>
-        <boxGeometry args={[0.635, 0.185, 0.008]} />
+      <mesh position={[0, 0.14, 0.308]}>
+        <boxGeometry args={[0.635, 0.19, 0.009]} />
         <meshPhysicalMaterial
-          color="#FFFFFF"
+          color="#F3FAF8"
           transparent
-          opacity={0.16}
-          roughness={0.08}
-          metalness={0.05}
+          opacity={0.18}
+          roughness={0.05}
+          metalness={0.02}
+          clearcoat={1.0}
+          clearcoatRoughness={0.05}
+          ior={1.51}
+          depthWrite={false}
         />
       </mesh>
+      <mesh position={[0, 0.2355, 0.308]}>
+        <boxGeometry args={[0.635, 0.0022, 0.009]} />
+        <meshBasicMaterial color="#D8F3EC" transparent opacity={0.45} />
+      </mesh>
+      {[-0.275, 0.275].map((bx, idx) => (
+        <mesh key={idx} position={[bx, 0.205, 0.313]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.009, 0.009, 0.008, 16]} />
+          <meshStandardMaterial color="#D4AA63" roughness={0.22} metalness={0.92} />
+        </mesh>
+      ))}
 
-      {/* Stable Ordered Vinyl Sleeves */}
+      {/* Smoothly Gliding Ordered Vinyl Sleeves */}
       {rackVinyls.map((vinyl, idx) => (
         <RackSleeveItem
           key={vinyl.id}
