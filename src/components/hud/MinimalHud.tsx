@@ -79,7 +79,7 @@ export default function MinimalHud(props: MinimalHudProps) {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [musicVol, setMusicVol] = useState(0.75);
   const [rainVol, setRainVol] = useState(0.35);
-  const [crackleVol, setCrackleVol] = useState(0.22);
+  const [crackleVol, setCrackleVol] = useState(0.15);
 
   // Tutup Mixer secara aman via effect ketika time scrubber terbuka
   useEffect(() => {
@@ -275,18 +275,28 @@ export default function MinimalHud(props: MinimalHudProps) {
       {/* Time Scrubber Popover */}
       {props.showTimeScrubber && (
         <div className="fixed top-24 right-4 z-30 w-[calc(100vw-2rem)] max-w-72 rounded-xl border border-[#E6C79C]/30 bg-[#1F140D]/90 p-4 text-[#FAF5EC] shadow-2xl backdrop-blur-xl sm:top-16 sm:right-6">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] font-semibold">
               {formattedTime} · {props.phaseLabel}
             </span>
-            <button
-              type="button"
-              onClick={props.onResetLiveTime}
-              className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#FAF5EC]/15 px-2 py-0.5 font-mono text-[10px] hover:bg-[#FAF5EC]/25"
-            >
-              <RotateCcw className="h-3 w-3" />
-              LIVE
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={props.onResetLiveTime}
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#FAF5EC]/15 px-2 py-0.5 font-mono text-[10px] hover:bg-[#FAF5EC]/25"
+              >
+                <RotateCcw className="h-3 w-3" />
+                LIVE
+              </button>
+              <button
+                type="button"
+                onClick={props.onToggleTimeScrubber}
+                className="cursor-pointer text-[#FAF5EC]/70 hover:text-white"
+                aria-label="Close time scrubber"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <input
             type="range"

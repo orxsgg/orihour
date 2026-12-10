@@ -4520,6 +4520,596 @@ export default function OrihourAdminPage() {
 }
 </file>
 
+<file path="src/app/api/admin/vinyls/route.ts">
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import { cookies } from 'next/headers';
+import { createServerClient } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
+import { formatGenres, parseGenres } from '@/lib/genreUtils';
+import {
+  deleteMediaUrlsFromStoragePool,
+  getPrimaryAdminDb,
+} from '@/lib/server/storagePool';
+import {
+  mapVinylRow,
+  sanitizeClipMode,
+  sanitizeFadeSec,
+  sanitizeReleaseType,
+} from '@/lib/supabase/mappers';
+import { TrackItem } from '@/types/orihour';
+
+export const dynamic = 'force-dynamic';
+
+function asOptionalString(val: unknown): string | undefined {
+  return typeof val === 'string' ? val : undefined;
+}
+
+function cleanText(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function cleanOptionalUrl(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+    return trimmed.slice(0, 1200);
+  }
+  return null;
+}
+
+function extractVinylRowMediaUrls(row: {
+  cover_url?: string | null;
+  audio_url?: string | null;
+  tracks?: unknown;
+} | null): string[] {
+  if (!row) return [];
+  const urls: string[] = [];
+  if (typeof row.cover_url === 'string' && row.cover_url.trim()) {
+    urls.push(row.cover_url.trim());
+  }
+  if (typeof row.audio_url === 'string' && row.audio_url.trim()) {
+    urls.push(row.audio_url.trim());
+  }
+  if (Array.isArray(row.tracks)) {
+    for (const trk of row.tracks as Array<Record<string, unknown>>) {
+      if (trk && typeof trk === 'object') {
+        if (typeof trk.audioUrl === 'string' && trk.audioUrl.trim()) {
+          urls.push(trk.audioUrl.trim());
+        }
+        if (typeof trk.audio_url === 'string' && trk.audio_url.trim()) {
+          urls.push(trk.audio_url.trim());
+        }
+      }
+    }
+  }
+  return urls;
+}
+
+function sanitizeTracks(raw: unknown): TrackItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TrackItem[] = [];
+  for (let i = 0; i < Math.min(raw.length, 60); i++) {
+    const item = raw[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+    const title = cleanText(item.title, 160);
+    if (!title) continue;
+    const clipStart = Math.max(0, Math.round(Number(item.clipStartSec) || 0));
+    const clipEnd = Math.max(clipStart + 5, Math.round(Number(item.clipEndSec) || 30));
+    out.push({
+      id: cleanText(item.id, 64) || `trk-${Date.now()}-${i}`,
+      title,
+      duration: cleanText(item.duration, 16) || '03:30',
+      audioUrl: cleanOptionalUrl(item.audioUrl) || undefined,
+      clipMode: sanitizeClipMode(asOptionalString(item.clipMode)),
+      clipStartSec: clipStart,
+      clipEndSec: clipEnd,
+      fadeInSec: sanitizeFadeSec(item.fadeInSec),
+      fadeOutSec: sanitizeFadeSec(item.fadeOutSec),
+    });
+  }
+  return out;
+}
+
+function slugifyGenre(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'genre'
+  );
+}
+
+async function getAuthorizedSupabaseClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+
+  if (!url || !anonKey) {
+    return {
+      error: 'Supabase belum dikonfigurasi.',
+      status: 500 as const,
+      supabase: null,
+    };
+  }
+
+  const cookieStore = await cookies();
+  const sessionClient = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore.set(name, value, options);
+          });
+        } catch {
+          // Ignore write in read-only contexts
+        }
+      },
+    },
+  });
+
+  const {
+    data: { user },
+  } = await sessionClient.auth.getUser();
+
+  if (!user) {
+    return {
+      error: 'Unauthorized. Silakan login sebagai admin.',
+      status: 401 as const,
+      supabase: null,
+    };
+  }
+
+  if (adminEmail && (user.email || '').toLowerCase() !== adminEmail) {
+    return {
+      error: 'Forbidden. Akun tidak memiliki akses admin.',
+      status: 403 as const,
+      supabase: null,
+    };
+  }
+
+  const dbClient = serviceKey
+    ? createClient(url, serviceKey, { auth: { persistSession: false } })
+    : sessionClient;
+
+  return { error: null, status: 200 as const, supabase: dbClient };
+}
+
+async function ensureIndividualGenresExist(
+  supabase: ReturnType<typeof createClient> | ReturnType<typeof createServerClient>,
+  genreList: string[]
+) {
+  for (const name of genreList) {
+    const slug = slugifyGenre(name);
+    try {
+      await supabase
+        .from('genres')
+        .upsert({ name, slug }, { onConflict: 'slug', ignoreDuplicates: true });
+    } catch {
+      // Abaikan jika sudah terdaftar dengan nama/slug serupa
+    }
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const auth = await getAuthorizedSupabaseClient();
+    if (!auth.supabase) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const supabase = auth.supabase;
+
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const title = cleanText(body.title, 160);
+    const artist = cleanText(body.artist, 160);
+
+    if (!title || !artist) {
+      return NextResponse.json(
+        { error: 'Judul dan nama penyanyi wajib diisi.' },
+        { status: 400 }
+      );
+    }
+
+    const releaseType = sanitizeReleaseType(asOptionalString(body.releaseType));
+    const tracks = sanitizeTracks(body.tracks);
+    const parsedGenres = parseGenres(
+      typeof body.genre === 'string'
+        ? body.genre
+        : typeof body.mood === 'string'
+        ? body.mood
+        : 'Indie'
+    );
+    const finalGenres = parsedGenres.length > 0 ? parsedGenres : ['Indie'];
+    const genreString = formatGenres(finalGenres);
+
+    await ensureIndividualGenresExist(supabase, finalGenres);
+
+    const rawRack = body.rackSlot;
+    const rackSlot =
+      typeof rawRack === 'number' &&
+      Number.isInteger(rawRack) &&
+      rawRack >= 1 &&
+      rawRack <= 6
+        ? rawRack
+        : null;
+
+    if (rackSlot !== null) {
+      await supabase
+        .from('vinyl_records')
+        .update({ rack_slot: null })
+        .eq('rack_slot', rackSlot);
+    }
+
+    const clipStart = Math.max(0, Math.round(Number(body.clipStartSec) || 0));
+    const clipEnd = Math.max(clipStart + 5, Math.round(Number(body.clipEndSec) || 30));
+    const releaseYear = Math.min(
+      2100,
+      Math.max(1900, Math.round(Number(body.releaseYear) || new Date().getFullYear()))
+    );
+
+    const newId = `vnl-${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
+
+    const insertRow = {
+      id: newId,
+      title,
+      artist,
+      album: cleanText(body.album, 160),
+      release_type: releaseType,
+      release_year: releaseYear,
+      duration: cleanText(body.duration, 16) || '03:30',
+      genre: genreString,
+      label_color: cleanText(body.labelColor, 20) || '#4A2E1B',
+      art_style: Math.max(0, Math.round(Number(body.artStyle) || 0)),
+      cover_url: cleanOptionalUrl(body.coverUrl),
+      show_cover_overlay: body.showCoverOverlay !== false,
+      audio_url: cleanOptionalUrl(body.audioUrl),
+      clip_mode: sanitizeClipMode(asOptionalString(body.clipMode)),
+      clip_start_sec: clipStart,
+      clip_end_sec: clipEnd,
+      fade_in_sec: sanitizeFadeSec(body.fadeInSec),
+      fade_out_sec: sanitizeFadeSec(body.fadeOutSec),
+      favorite_lyric: cleanText(body.favoriteLyric, 500),
+      favorite_song: cleanText(body.favoriteSong, 160),
+      tracks,
+      liner_notes: cleanText(body.linerNotes, 2500),
+      rack_slot: rackSlot,
+    };
+
+    const { data, error } = await supabase
+      .from('vinyl_records')
+      .insert(insertRow)
+      .select('*')
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ vinyl: mapVinylRow(data) }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Gagal menambah koleksi vinyl.' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const auth = await getAuthorizedSupabaseClient();
+    if (!auth.supabase) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const supabase = auth.supabase;
+
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = cleanText(body.id, 80);
+    if (!id) {
+      return NextResponse.json({ error: 'ID vinyl tidak valid.' }, { status: 400 });
+    }
+
+    const patch: Record<string, unknown> = {};
+
+    if ('title' in body) {
+      const title = cleanText(body.title, 160);
+      if (!title) {
+        return NextResponse.json({ error: 'Judul tidak boleh kosong.' }, { status: 400 });
+      }
+      patch.title = title;
+    }
+
+    if ('artist' in body) {
+      const artist = cleanText(body.artist, 160);
+      if (!artist) {
+        return NextResponse.json({ error: 'Penyanyi tidak boleh kosong.' }, { status: 400 });
+      }
+      patch.artist = artist;
+    }
+
+    if ('album' in body) patch.album = cleanText(body.album, 160);
+    if ('releaseType' in body) {
+      patch.release_type = sanitizeReleaseType(asOptionalString(body.releaseType));
+    }
+    if ('releaseYear' in body) {
+      patch.release_year = Math.min(
+        2100,
+        Math.max(1900, Math.round(Number(body.releaseYear) || new Date().getFullYear()))
+      );
+    }
+    if ('duration' in body) patch.duration = cleanText(body.duration, 16) || '03:30';
+
+    if ('genre' in body || 'mood' in body) {
+      const rawGenre =
+        typeof body.genre === 'string'
+          ? body.genre
+          : typeof body.mood === 'string'
+          ? body.mood
+          : 'Indie';
+      const parsedGenres = parseGenres(rawGenre);
+      const finalGenres = parsedGenres.length > 0 ? parsedGenres : ['Indie'];
+      const genreString = formatGenres(finalGenres);
+      patch.genre = genreString;
+      await ensureIndividualGenresExist(supabase, finalGenres);
+    }
+
+    if ('labelColor' in body) {
+      patch.label_color = cleanText(body.labelColor, 20) || '#4A2E1B';
+    }
+    if ('artStyle' in body) {
+      patch.art_style = Math.max(0, Math.round(Number(body.artStyle) || 0));
+    }
+    if ('coverUrl' in body) patch.cover_url = cleanOptionalUrl(body.coverUrl);
+    if ('showCoverOverlay' in body) {
+      patch.show_cover_overlay = body.showCoverOverlay !== false;
+    }
+    if ('audioUrl' in body) patch.audio_url = cleanOptionalUrl(body.audioUrl);
+    if ('clipMode' in body) {
+      patch.clip_mode = sanitizeClipMode(asOptionalString(body.clipMode));
+    }
+
+    if ('clipStartSec' in body || 'clipEndSec' in body) {
+      const startSec = Math.max(0, Math.round(Number(body.clipStartSec) || 0));
+      const endSec = Math.max(startSec + 5, Math.round(Number(body.clipEndSec) || 30));
+      patch.clip_start_sec = startSec;
+      patch.clip_end_sec = endSec;
+    }
+
+    if ('fadeInSec' in body) {
+      patch.fade_in_sec = sanitizeFadeSec(body.fadeInSec);
+    }
+    if ('fadeOutSec' in body) {
+      patch.fade_out_sec = sanitizeFadeSec(body.fadeOutSec);
+    }
+
+    if ('favoriteLyric' in body) patch.favorite_lyric = cleanText(body.favoriteLyric, 500);
+    if ('favoriteSong' in body) patch.favorite_song = cleanText(body.favoriteSong, 160);
+    if ('tracks' in body) patch.tracks = sanitizeTracks(body.tracks);
+    if ('linerNotes' in body) patch.liner_notes = cleanText(body.linerNotes, 2500);
+
+    if ('rackSlot' in body) {
+      const rawRack = body.rackSlot;
+      const rackSlot =
+        typeof rawRack === 'number' &&
+        Number.isInteger(rawRack) &&
+        rawRack >= 1 &&
+        rawRack <= 6
+          ? rawRack
+          : null;
+
+      if (rackSlot !== null) {
+        await supabase
+          .from('vinyl_records')
+          .update({ rack_slot: null })
+          .eq('rack_slot', rackSlot)
+          .neq('id', id);
+      }
+      patch.rack_slot = rackSlot;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json({ error: 'Tidak ada perubahan untuk disimpan.' }, { status: 400 });
+    }
+
+    // Simpan daftar media lama jika ada perubahan cover/audio/tracks
+    const mediaChanged = 'coverUrl' in body || 'audioUrl' in body || 'tracks' in body;
+    let previousMediaUrls: string[] = [];
+    if (mediaChanged) {
+      const { data: prevRow } = await supabase
+        .from('vinyl_records')
+        .select('cover_url, audio_url, tracks')
+        .eq('id', id)
+        .maybeSingle();
+      previousMediaUrls = extractVinylRowMediaUrls(prevRow);
+    }
+
+    const { data, error } = await supabase
+      .from('vinyl_records')
+      .update(patch)
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // Hapus file lama yang diganti/dilepas dari bucket penyimpanan
+    if (mediaChanged && previousMediaUrls.length > 0) {
+      const nextSet = new Set(extractVinylRowMediaUrls(data));
+      const removedUrls = previousMediaUrls.filter((u) => !nextSet.has(u));
+      if (removedUrls.length > 0) {
+        try {
+          const adminDb = getPrimaryAdminDb();
+          await deleteMediaUrlsFromStoragePool(adminDb, removedUrls);
+        } catch {
+          // Non-fatal; tetap dapat dibersihkan lewat Orphan Cleaner
+        }
+      }
+    }
+
+    return NextResponse.json({ vinyl: mapVinylRow(data) });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Gagal memperbarui koleksi vinyl.' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const auth = await getAuthorizedSupabaseClient();
+    if (!auth.supabase) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const supabase = auth.supabase;
+
+    const id = cleanText(req.nextUrl.searchParams.get('id'), 80);
+    if (!id) {
+      return NextResponse.json({ error: 'ID vinyl tidak valid.' }, { status: 400 });
+    }
+
+    // 1. Ambil seluruh URL cover & MP3 sebelum baris database dihapus
+    const { data: existingRow } = await supabase
+      .from('vinyl_records')
+      .select('cover_url, audio_url, tracks')
+      .eq('id', id)
+      .maybeSingle();
+
+    const mediaUrlsToDelete = extractVinylRowMediaUrls(existingRow);
+
+    try {
+      await supabase
+        .from('room_settings')
+        .update({ active_turntable_vinyl_id: null })
+        .eq('active_turntable_vinyl_id', id);
+    } catch {
+      // Abaikan jika pengaturan turntable sudah kosong
+    }
+
+    // 2. Hapus record vinyl dari database
+    const { error } = await supabase.from('vinyl_records').delete().eq('id', id);
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // 3. Hapus fisik file terkait dari Supabase Storage / Backblaze B2 & perbarui kuota
+    let deletedStorageFiles = 0;
+    if (mediaUrlsToDelete.length > 0) {
+      try {
+        const adminDb = getPrimaryAdminDb();
+        const cleanup = await deleteMediaUrlsFromStoragePool(adminDb, mediaUrlsToDelete);
+        deletedStorageFiles = cleanup.deletedCount;
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return NextResponse.json({ ok: true, id, deletedStorageFiles });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Gagal menghapus vinyl.' },
+      { status: 500 }
+    );
+  }
+}
+</file>
+
+<file path="src/app/globals.css">
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-serif: var(--font-instrument), Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #120e0b;
+  color: #241a13;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Hide scrollbar for sleek horizontal touch strips on mobile */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth conditional marquee for overflowing song titles & artist labels */
+@keyframes orihour-marquee {
+  0%,
+  16% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(calc(-1 * var(--marquee-distance, 0px)), 0, 0);
+  }
+}
+
+.orihour-marquee-track {
+  will-change: transform;
+  animation: orihour-marquee var(--marquee-duration, 10s) linear infinite;
+}
+
+.orihour-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orihour-marquee-track {
+    animation: none;
+  }
+}
+
+/* Custom warm scrollbar for Orihour modals, catalog & admin panels */
+.orihour-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(74, 46, 27, 0.36) transparent;
+}
+
+.orihour-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.orihour-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.orihour-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(74, 46, 27, 0.34);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.orihour-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(74, 46, 27, 0.58);
+}
+</file>
+
 <file path="src/lib/server/storagePool.ts">
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
@@ -5526,10 +6116,27 @@ export async function pingStorageAccount(
       const sb = createClient(creds.endpointUrl, creds.secret, {
         auth: { persistSession: false },
       });
+
+      // 1. Cek konektivitas Storage bucket
       const { error } = await sb.storage.from(creds.bucket).list('', { limit: 1 });
       if (error) {
         return { ok: false, statusText: `Error: ${error.message.slice(0, 80)}` };
       }
+
+      // 2. Sentuh Postgres bawaan (Auth DB + PostgREST) agar timer auto-pause 7 hari Supabase Free Tier ter-reset
+      await Promise.allSettled([
+        sb.auth.admin.listUsers({ page: 1, perPage: 1 }),
+        fetch(`${creds.endpointUrl}/rest/v1/`, {
+          method: 'GET',
+          headers: {
+            apikey: creds.secret,
+            Authorization: `Bearer ${creds.secret}`,
+          },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
+        }),
+      ]);
+
       return { ok: true, statusText: 'Online (Active)' };
     }
 
@@ -6645,600 +7252,10 @@ export async function generatePresignedUploadForAccount(params: {
 }
 </file>
 
-<file path="src/app/api/admin/vinyls/route.ts">
-import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
-import { cookies } from 'next/headers';
-import { createServerClient } from '@supabase/ssr';
-import { createClient } from '@supabase/supabase-js';
-import { formatGenres, parseGenres } from '@/lib/genreUtils';
-import {
-  deleteMediaUrlsFromStoragePool,
-  getPrimaryAdminDb,
-} from '@/lib/server/storagePool';
-import {
-  mapVinylRow,
-  sanitizeClipMode,
-  sanitizeFadeSec,
-  sanitizeReleaseType,
-} from '@/lib/supabase/mappers';
-import { TrackItem } from '@/types/orihour';
-
-export const dynamic = 'force-dynamic';
-
-function asOptionalString(val: unknown): string | undefined {
-  return typeof val === 'string' ? val : undefined;
-}
-
-function cleanText(val: unknown, maxLen: number): string {
-  if (typeof val !== 'string') return '';
-  return val
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .trim()
-    .slice(0, maxLen);
-}
-
-function cleanOptionalUrl(val: unknown): string | null {
-  if (typeof val !== 'string') return null;
-  const trimmed = val.trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
-    return trimmed.slice(0, 1200);
-  }
-  return null;
-}
-
-function extractVinylRowMediaUrls(row: {
-  cover_url?: string | null;
-  audio_url?: string | null;
-  tracks?: unknown;
-} | null): string[] {
-  if (!row) return [];
-  const urls: string[] = [];
-  if (typeof row.cover_url === 'string' && row.cover_url.trim()) {
-    urls.push(row.cover_url.trim());
-  }
-  if (typeof row.audio_url === 'string' && row.audio_url.trim()) {
-    urls.push(row.audio_url.trim());
-  }
-  if (Array.isArray(row.tracks)) {
-    for (const trk of row.tracks as Array<Record<string, unknown>>) {
-      if (trk && typeof trk === 'object') {
-        if (typeof trk.audioUrl === 'string' && trk.audioUrl.trim()) {
-          urls.push(trk.audioUrl.trim());
-        }
-        if (typeof trk.audio_url === 'string' && trk.audio_url.trim()) {
-          urls.push(trk.audio_url.trim());
-        }
-      }
-    }
-  }
-  return urls;
-}
-
-function sanitizeTracks(raw: unknown): TrackItem[] {
-  if (!Array.isArray(raw)) return [];
-  const out: TrackItem[] = [];
-  for (let i = 0; i < Math.min(raw.length, 60); i++) {
-    const item = raw[i] as Record<string, unknown>;
-    if (!item || typeof item !== 'object') continue;
-    const title = cleanText(item.title, 160);
-    if (!title) continue;
-    const clipStart = Math.max(0, Math.round(Number(item.clipStartSec) || 0));
-    const clipEnd = Math.max(clipStart + 5, Math.round(Number(item.clipEndSec) || 30));
-    out.push({
-      id: cleanText(item.id, 64) || `trk-${Date.now()}-${i}`,
-      title,
-      duration: cleanText(item.duration, 16) || '03:30',
-      audioUrl: cleanOptionalUrl(item.audioUrl) || undefined,
-      clipMode: sanitizeClipMode(asOptionalString(item.clipMode)),
-      clipStartSec: clipStart,
-      clipEndSec: clipEnd,
-      fadeInSec: sanitizeFadeSec(item.fadeInSec),
-      fadeOutSec: sanitizeFadeSec(item.fadeOutSec),
-    });
-  }
-  return out;
-}
-
-function slugifyGenre(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || 'genre'
-  );
-}
-
-async function getAuthorizedSupabaseClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-
-  if (!url || !anonKey) {
-    return {
-      error: 'Supabase belum dikonfigurasi.',
-      status: 500 as const,
-      supabase: null,
-    };
-  }
-
-  const cookieStore = await cookies();
-  const sessionClient = createServerClient(url, anonKey, {
-    cookies: {
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll(cookiesToSet) {
-        try {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options);
-          });
-        } catch {
-          // Ignore write in read-only contexts
-        }
-      },
-    },
-  });
-
-  const {
-    data: { user },
-  } = await sessionClient.auth.getUser();
-
-  if (!user) {
-    return {
-      error: 'Unauthorized. Silakan login sebagai admin.',
-      status: 401 as const,
-      supabase: null,
-    };
-  }
-
-  if (adminEmail && (user.email || '').toLowerCase() !== adminEmail) {
-    return {
-      error: 'Forbidden. Akun tidak memiliki akses admin.',
-      status: 403 as const,
-      supabase: null,
-    };
-  }
-
-  const dbClient = serviceKey
-    ? createClient(url, serviceKey, { auth: { persistSession: false } })
-    : sessionClient;
-
-  return { error: null, status: 200 as const, supabase: dbClient };
-}
-
-async function ensureIndividualGenresExist(
-  supabase: ReturnType<typeof createClient> | ReturnType<typeof createServerClient>,
-  genreList: string[]
-) {
-  for (const name of genreList) {
-    const slug = slugifyGenre(name);
-    try {
-      await supabase
-        .from('genres')
-        .upsert({ name, slug }, { onConflict: 'slug', ignoreDuplicates: true });
-    } catch {
-      // Abaikan jika sudah terdaftar dengan nama/slug serupa
-    }
-  }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    const auth = await getAuthorizedSupabaseClient();
-    if (!auth.supabase) {
-      return NextResponse.json({ error: auth.error }, { status: auth.status });
-    }
-    const supabase = auth.supabase;
-
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const title = cleanText(body.title, 160);
-    const artist = cleanText(body.artist, 160);
-
-    if (!title || !artist) {
-      return NextResponse.json(
-        { error: 'Judul dan nama penyanyi wajib diisi.' },
-        { status: 400 }
-      );
-    }
-
-    const releaseType = sanitizeReleaseType(asOptionalString(body.releaseType));
-    const tracks = sanitizeTracks(body.tracks);
-    const parsedGenres = parseGenres(
-      typeof body.genre === 'string'
-        ? body.genre
-        : typeof body.mood === 'string'
-        ? body.mood
-        : 'Indie'
-    );
-    const finalGenres = parsedGenres.length > 0 ? parsedGenres : ['Indie'];
-    const genreString = formatGenres(finalGenres);
-
-    await ensureIndividualGenresExist(supabase, finalGenres);
-
-    const rawRack = body.rackSlot;
-    const rackSlot =
-      typeof rawRack === 'number' &&
-      Number.isInteger(rawRack) &&
-      rawRack >= 1 &&
-      rawRack <= 6
-        ? rawRack
-        : null;
-
-    if (rackSlot !== null) {
-      await supabase
-        .from('vinyl_records')
-        .update({ rack_slot: null })
-        .eq('rack_slot', rackSlot);
-    }
-
-    const clipStart = Math.max(0, Math.round(Number(body.clipStartSec) || 0));
-    const clipEnd = Math.max(clipStart + 5, Math.round(Number(body.clipEndSec) || 30));
-    const releaseYear = Math.min(
-      2100,
-      Math.max(1900, Math.round(Number(body.releaseYear) || new Date().getFullYear()))
-    );
-
-    const newId = `vnl-${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
-
-    const insertRow = {
-      id: newId,
-      title,
-      artist,
-      album: cleanText(body.album, 160),
-      release_type: releaseType,
-      release_year: releaseYear,
-      duration: cleanText(body.duration, 16) || '03:30',
-      genre: genreString,
-      label_color: cleanText(body.labelColor, 20) || '#4A2E1B',
-      art_style: Math.max(0, Math.round(Number(body.artStyle) || 0)),
-      cover_url: cleanOptionalUrl(body.coverUrl),
-      show_cover_overlay: body.showCoverOverlay !== false,
-      audio_url: cleanOptionalUrl(body.audioUrl),
-      clip_mode: sanitizeClipMode(asOptionalString(body.clipMode)),
-      clip_start_sec: clipStart,
-      clip_end_sec: clipEnd,
-      fade_in_sec: sanitizeFadeSec(body.fadeInSec),
-      fade_out_sec: sanitizeFadeSec(body.fadeOutSec),
-      favorite_lyric: cleanText(body.favoriteLyric, 500),
-      favorite_song: cleanText(body.favoriteSong, 160),
-      tracks,
-      liner_notes: cleanText(body.linerNotes, 2500),
-      rack_slot: rackSlot,
-    };
-
-    const { data, error } = await supabase
-      .from('vinyl_records')
-      .insert(insertRow)
-      .select('*')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ vinyl: mapVinylRow(data) }, { status: 201 });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Gagal menambah koleksi vinyl.' },
-      { status: 500 }
-    );
-  }
-}
-
-export async function PATCH(req: NextRequest) {
-  try {
-    const auth = await getAuthorizedSupabaseClient();
-    if (!auth.supabase) {
-      return NextResponse.json({ error: auth.error }, { status: auth.status });
-    }
-    const supabase = auth.supabase;
-
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const id = cleanText(body.id, 80);
-    if (!id) {
-      return NextResponse.json({ error: 'ID vinyl tidak valid.' }, { status: 400 });
-    }
-
-    const patch: Record<string, unknown> = {};
-
-    if ('title' in body) {
-      const title = cleanText(body.title, 160);
-      if (!title) {
-        return NextResponse.json({ error: 'Judul tidak boleh kosong.' }, { status: 400 });
-      }
-      patch.title = title;
-    }
-
-    if ('artist' in body) {
-      const artist = cleanText(body.artist, 160);
-      if (!artist) {
-        return NextResponse.json({ error: 'Penyanyi tidak boleh kosong.' }, { status: 400 });
-      }
-      patch.artist = artist;
-    }
-
-    if ('album' in body) patch.album = cleanText(body.album, 160);
-    if ('releaseType' in body) {
-      patch.release_type = sanitizeReleaseType(asOptionalString(body.releaseType));
-    }
-    if ('releaseYear' in body) {
-      patch.release_year = Math.min(
-        2100,
-        Math.max(1900, Math.round(Number(body.releaseYear) || new Date().getFullYear()))
-      );
-    }
-    if ('duration' in body) patch.duration = cleanText(body.duration, 16) || '03:30';
-
-    if ('genre' in body || 'mood' in body) {
-      const rawGenre =
-        typeof body.genre === 'string'
-          ? body.genre
-          : typeof body.mood === 'string'
-          ? body.mood
-          : 'Indie';
-      const parsedGenres = parseGenres(rawGenre);
-      const finalGenres = parsedGenres.length > 0 ? parsedGenres : ['Indie'];
-      const genreString = formatGenres(finalGenres);
-      patch.genre = genreString;
-      await ensureIndividualGenresExist(supabase, finalGenres);
-    }
-
-    if ('labelColor' in body) {
-      patch.label_color = cleanText(body.labelColor, 20) || '#4A2E1B';
-    }
-    if ('artStyle' in body) {
-      patch.art_style = Math.max(0, Math.round(Number(body.artStyle) || 0));
-    }
-    if ('coverUrl' in body) patch.cover_url = cleanOptionalUrl(body.coverUrl);
-    if ('showCoverOverlay' in body) {
-      patch.show_cover_overlay = body.showCoverOverlay !== false;
-    }
-    if ('audioUrl' in body) patch.audio_url = cleanOptionalUrl(body.audioUrl);
-    if ('clipMode' in body) {
-      patch.clip_mode = sanitizeClipMode(asOptionalString(body.clipMode));
-    }
-
-    if ('clipStartSec' in body || 'clipEndSec' in body) {
-      const startSec = Math.max(0, Math.round(Number(body.clipStartSec) || 0));
-      const endSec = Math.max(startSec + 5, Math.round(Number(body.clipEndSec) || 30));
-      patch.clip_start_sec = startSec;
-      patch.clip_end_sec = endSec;
-    }
-
-    if ('fadeInSec' in body) {
-      patch.fade_in_sec = sanitizeFadeSec(body.fadeInSec);
-    }
-    if ('fadeOutSec' in body) {
-      patch.fade_out_sec = sanitizeFadeSec(body.fadeOutSec);
-    }
-
-    if ('favoriteLyric' in body) patch.favorite_lyric = cleanText(body.favoriteLyric, 500);
-    if ('favoriteSong' in body) patch.favorite_song = cleanText(body.favoriteSong, 160);
-    if ('tracks' in body) patch.tracks = sanitizeTracks(body.tracks);
-    if ('linerNotes' in body) patch.liner_notes = cleanText(body.linerNotes, 2500);
-
-    if ('rackSlot' in body) {
-      const rawRack = body.rackSlot;
-      const rackSlot =
-        typeof rawRack === 'number' &&
-        Number.isInteger(rawRack) &&
-        rawRack >= 1 &&
-        rawRack <= 6
-          ? rawRack
-          : null;
-
-      if (rackSlot !== null) {
-        await supabase
-          .from('vinyl_records')
-          .update({ rack_slot: null })
-          .eq('rack_slot', rackSlot)
-          .neq('id', id);
-      }
-      patch.rack_slot = rackSlot;
-    }
-
-    if (Object.keys(patch).length === 0) {
-      return NextResponse.json({ error: 'Tidak ada perubahan untuk disimpan.' }, { status: 400 });
-    }
-
-    // Simpan daftar media lama jika ada perubahan cover/audio/tracks
-    const mediaChanged = 'coverUrl' in body || 'audioUrl' in body || 'tracks' in body;
-    let previousMediaUrls: string[] = [];
-    if (mediaChanged) {
-      const { data: prevRow } = await supabase
-        .from('vinyl_records')
-        .select('cover_url, audio_url, tracks')
-        .eq('id', id)
-        .maybeSingle();
-      previousMediaUrls = extractVinylRowMediaUrls(prevRow);
-    }
-
-    const { data, error } = await supabase
-      .from('vinyl_records')
-      .update(patch)
-      .eq('id', id)
-      .select('*')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    // Hapus file lama yang diganti/dilepas dari bucket penyimpanan
-    if (mediaChanged && previousMediaUrls.length > 0) {
-      const nextSet = new Set(extractVinylRowMediaUrls(data));
-      const removedUrls = previousMediaUrls.filter((u) => !nextSet.has(u));
-      if (removedUrls.length > 0) {
-        try {
-          const adminDb = getPrimaryAdminDb();
-          await deleteMediaUrlsFromStoragePool(adminDb, removedUrls);
-        } catch {
-          // Non-fatal; tetap dapat dibersihkan lewat Orphan Cleaner
-        }
-      }
-    }
-
-    return NextResponse.json({ vinyl: mapVinylRow(data) });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Gagal memperbarui koleksi vinyl.' },
-      { status: 500 }
-    );
-  }
-}
-
-export async function DELETE(req: NextRequest) {
-  try {
-    const auth = await getAuthorizedSupabaseClient();
-    if (!auth.supabase) {
-      return NextResponse.json({ error: auth.error }, { status: auth.status });
-    }
-    const supabase = auth.supabase;
-
-    const id = cleanText(req.nextUrl.searchParams.get('id'), 80);
-    if (!id) {
-      return NextResponse.json({ error: 'ID vinyl tidak valid.' }, { status: 400 });
-    }
-
-    // 1. Ambil seluruh URL cover & MP3 sebelum baris database dihapus
-    const { data: existingRow } = await supabase
-      .from('vinyl_records')
-      .select('cover_url, audio_url, tracks')
-      .eq('id', id)
-      .maybeSingle();
-
-    const mediaUrlsToDelete = extractVinylRowMediaUrls(existingRow);
-
-    try {
-      await supabase
-        .from('room_settings')
-        .update({ active_turntable_vinyl_id: null })
-        .eq('active_turntable_vinyl_id', id);
-    } catch {
-      // Abaikan jika pengaturan turntable sudah kosong
-    }
-
-    // 2. Hapus record vinyl dari database
-    const { error } = await supabase.from('vinyl_records').delete().eq('id', id);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    // 3. Hapus fisik file terkait dari Supabase Storage / Backblaze B2 & perbarui kuota
-    let deletedStorageFiles = 0;
-    if (mediaUrlsToDelete.length > 0) {
-      try {
-        const adminDb = getPrimaryAdminDb();
-        const cleanup = await deleteMediaUrlsFromStoragePool(adminDb, mediaUrlsToDelete);
-        deletedStorageFiles = cleanup.deletedCount;
-      } catch {
-        // Non-fatal
-      }
-    }
-
-    return NextResponse.json({ ok: true, id, deletedStorageFiles });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Gagal menghapus vinyl.' },
-      { status: 500 }
-    );
-  }
-}
-</file>
-
-<file path="src/app/globals.css">
-@import "tailwindcss";
-
-@theme inline {
-  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
-  --font-serif: var(--font-instrument), Georgia, serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
-}
-
-html {
-  scroll-behavior: smooth;
-}
-
-body {
-  background-color: #120e0b;
-  color: #241a13;
-  font-family: var(--font-sans);
-  overflow-x: hidden;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-/* Hide scrollbar for sleek horizontal touch strips on mobile */
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-/* Smooth conditional marquee for overflowing song titles & artist labels */
-@keyframes orihour-marquee {
-  0%,
-  16% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(calc(-1 * var(--marquee-distance, 0px)), 0, 0);
-  }
-}
-
-.orihour-marquee-track {
-  will-change: transform;
-  animation: orihour-marquee var(--marquee-duration, 10s) linear infinite;
-}
-
-.orihour-marquee-track:hover {
-  animation-play-state: paused;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .orihour-marquee-track {
-    animation: none;
-  }
-}
-
-/* Custom warm scrollbar for Orihour modals, catalog & admin panels */
-.orihour-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(74, 46, 27, 0.36) transparent;
-}
-
-.orihour-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.orihour-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.orihour-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(74, 46, 27, 0.34);
-  border-radius: 9999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-
-.orihour-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(74, 46, 27, 0.58);
-}
-</file>
-
 <file path="src/components/hud/MinimalHud.tsx">
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play,
   Pause,
@@ -7251,7 +7268,9 @@ import {
   Library,
   Pin,
   ChevronRight,
+  Settings,
   Settings2,
+  ArrowLeft,
   X,
 } from 'lucide-react';
 import {
@@ -7316,6 +7335,36 @@ export default function MinimalHud(props: MinimalHudProps) {
   const [musicVol, setMusicVol] = useState(0.75);
   const [rainVol, setRainVol] = useState(0.35);
   const [crackleVol, setCrackleVol] = useState(0.22);
+
+  // Tutup Mixer secara aman via effect ketika time scrubber terbuka
+  useEffect(() => {
+    if (props.showTimeScrubber) {
+      setShowMixer(false);
+    }
+  }, [props.showTimeScrubber]);
+
+  const handleToggleTimeScrubber = () => {
+    props.onToggleTimeScrubber();
+  };
+
+  const handleToggleMixer = () => {
+    const next = !showMixer;
+    setShowMixer(next);
+    if (next && props.showTimeScrubber) {
+      props.onToggleTimeScrubber();
+    }
+  };
+
+  const handleToggleControls = () => {
+    const nextControlsOpen = !controlsOpen;
+    setControlsOpen(nextControlsOpen);
+    if (!nextControlsOpen) {
+      setShowMixer(false);
+      if (props.showTimeScrubber) {
+        props.onToggleTimeScrubber();
+      }
+    }
+  };
 
   const formattedTime = (() => {
     const mins = Math.floor((((props.hourDecimal % 24) + 24) % 24) * 60);
@@ -7513,9 +7562,9 @@ export default function MinimalHud(props: MinimalHudProps) {
         </div>
       )}
 
-      {/* Ambient Sound Mixer Popover — Left-anchored on Mobile, Right-anchored on Desktop */}
-      {showMixer && controlsOpen && (
-        <div className="fixed bottom-48 left-4 z-30 w-64 rounded-xl border border-[#E6C79C]/30 bg-[#1F140D]/92 p-4 text-[#FAF5EC] shadow-2xl backdrop-blur-xl md:right-6 md:bottom-16 md:left-auto">
+      {/* Ambient Sound Mixer Popover — Same Position as Time Scrubber (Mobile & Desktop) */}
+      {showMixer && (
+        <div className="fixed top-24 right-4 z-30 w-[calc(100vw-2rem)] max-w-72 rounded-xl border border-[#E6C79C]/30 bg-[#1F140D]/92 p-4 text-[#FAF5EC] shadow-2xl backdrop-blur-xl sm:top-16 sm:right-6">
           <div className="mb-3 flex items-center justify-between">
             <p className="font-mono text-[11px] font-semibold tracking-wider text-[#E6C79C]">
               AMBIENT MIXER
@@ -7575,10 +7624,10 @@ export default function MinimalHud(props: MinimalHudProps) {
       )}
 
       {/* Bottom Corner Micro-Controls */}
-      <footer className="pointer-events-none fixed right-0 bottom-0 left-0 z-20 flex flex-col-reverse items-start justify-between gap-2.5 px-4 py-3.5 sm:px-6 sm:py-4 md:flex-row md:items-end md:gap-3">
+      <footer className="pointer-events-none fixed right-0 bottom-0 left-0 z-20 flex flex-row items-end justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
         {/* Bottom-Left Player — Synced Pause & Scroll Marquee Pair */}
         {showTrackNav ? (
-          <div className="pointer-events-auto flex w-full max-w-[300px] flex-col gap-1.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[290px]">
+          <div className="pointer-events-auto flex min-w-0 flex-1 max-w-[300px] flex-col gap-1.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[290px] sm:flex-none">
             <div className="flex items-center gap-2.5">
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -7663,7 +7712,7 @@ export default function MinimalHud(props: MinimalHudProps) {
             </div>
           </div>
         ) : (
-          <div className="pointer-events-auto flex w-full max-w-[290px] items-center gap-2.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[270px]">
+          <div className="pointer-events-auto flex min-w-0 flex-1 max-w-[290px] items-center gap-2.5 text-[#FAF5EC] drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)] sm:w-[270px] sm:flex-none">
             <button
               type="button"
               onClick={props.onTogglePlay}
@@ -7736,10 +7785,11 @@ export default function MinimalHud(props: MinimalHudProps) {
           </div>
         )}
 
-        {/* Controls Container */}
-        <div className="pointer-events-auto relative flex items-center justify-start gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#FAF5EC] sm:text-[10.5px] md:justify-end">
+        {/* Controls Container — Right-Aligned Gear + Back Stack on Mobile, Horizontal Bar on Desktop */}
+        <div className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#FAF5EC] sm:text-[10.5px] md:flex-row md:items-center md:justify-end">
+          {/* Mobile Options Popover (Anchored to Right Above Gear Icon) */}
           {controlsOpen && (
-            <div className="absolute bottom-10 left-0 z-30 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden">
+            <div className="absolute right-0 bottom-full z-30 mb-2 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden">
               {props.weatherBadgeText && (
                 <p className="truncate px-1.5 font-mono text-[9px] font-medium text-[#E6C79C]/80">
                   {props.weatherBadgeText}
@@ -7748,8 +7798,12 @@ export default function MinimalHud(props: MinimalHudProps) {
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={props.onToggleTimeScrubber}
-                  className="cursor-pointer rounded-lg border border-[#FAF5EC]/22 bg-[#2A1A10]/75 px-2 py-1.5 text-center transition hover:border-[#E6C79C] hover:bg-[#4A2E1B]"
+                  onClick={handleToggleTimeScrubber}
+                  className={`cursor-pointer rounded-lg border px-2 py-1.5 text-center transition ${
+                    props.showTimeScrubber
+                      ? 'border-[#E6C79C] bg-[#4A2E1B]'
+                      : 'border-[#FAF5EC]/22 bg-[#2A1A10]/75 hover:border-[#E6C79C] hover:bg-[#4A2E1B]'
+                  }`}
                 >
                   {formattedTime} {props.isLiveTime ? 'LIVE' : 'SCRUB'}
                 </button>
@@ -7772,7 +7826,7 @@ export default function MinimalHud(props: MinimalHudProps) {
 
                 <button
                   type="button"
-                  onClick={() => setShowMixer((prev) => !prev)}
+                  onClick={handleToggleMixer}
                   className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 transition ${
                     showMixer
                       ? 'border-[#E6C79C] bg-[#4A2E1B]'
@@ -7807,39 +7861,44 @@ export default function MinimalHud(props: MinimalHudProps) {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setControlsOpen((prev) => {
-                if (prev) setShowMixer(false);
-                return !prev;
-              });
-            }}
-            className="order-1 inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 px-2.5 py-1.5 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213] md:order-3 md:py-1"
-            title={controlsOpen ? 'Hide settings options' : 'Show settings options'}
-          >
-            {controlsOpen ? (
-              <>
-                <ChevronRight className="hidden h-3.5 w-3.5 md:block" />
-                <X className="h-3.5 w-3.5 md:hidden" />
-                <span className="md:hidden">CLOSE</span>
-              </>
-            ) : (
-              <>
-                <Settings2 className="h-3.5 w-3.5" />
-                <span>OPTIONS</span>
-              </>
-            )}
-          </button>
+          {/* Mobile Icon-Only Stack: Gear on Top, Back Arrow Directly Below */}
+          <div className="flex flex-col items-end gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={handleToggleControls}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213]"
+              aria-label={controlsOpen ? 'Close options' : 'Open options'}
+              title={controlsOpen ? 'Close options' : 'Open options'}
+            >
+              {controlsOpen ? (
+                <X className="h-3.5 w-3.5" />
+              ) : (
+                <Settings className="h-3.5 w-3.5" />
+              )}
+            </button>
 
+            {props.cameraFocus !== 'DESK' && (
+              <button
+                type="button"
+                onClick={() => props.onChangeFocus('DESK')}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#4A2E1B]"
+                aria-label={backLabel}
+                title={backLabel}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Desktop Controls Row */}
           {props.cameraFocus !== 'DESK' && (
             <button
               type="button"
               onClick={() => props.onChangeFocus('DESK')}
-              className="order-2 cursor-pointer whitespace-nowrap rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 px-2.5 py-1.5 backdrop-blur-md transition hover:bg-[#4A2E1B] md:order-1 md:py-1"
+              className="hidden cursor-pointer whitespace-nowrap rounded-lg border border-[#E6C79C]/45 bg-[#2A1A10]/82 px-2.5 py-1 backdrop-blur-md transition hover:bg-[#4A2E1B] md:order-1 md:inline-flex md:items-center"
             >
               <span>{backLabel}</span>
-              <span className="hidden md:inline"> · ESC</span>
+              <span className="ml-1">· ESC</span>
             </button>
           )}
 
@@ -7847,8 +7906,12 @@ export default function MinimalHud(props: MinimalHudProps) {
             <div className="hidden items-center gap-1.5 md:order-2 md:flex">
               <button
                 type="button"
-                onClick={props.onToggleTimeScrubber}
-                className="cursor-pointer whitespace-nowrap rounded-lg border border-[#FAF5EC]/25 bg-[#2A1A10]/65 px-2.5 py-1 backdrop-blur-md transition hover:border-[#E6C79C] hover:bg-[#4A2E1B]"
+                onClick={handleToggleTimeScrubber}
+                className={`cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1 backdrop-blur-md transition ${
+                  props.showTimeScrubber
+                    ? 'border-[#E6C79C] bg-[#4A2E1B]'
+                    : 'border-[#FAF5EC]/25 bg-[#2A1A10]/65 hover:border-[#E6C79C] hover:bg-[#4A2E1B]'
+                }`}
               >
                 {formattedTime} {props.isLiveTime ? 'LIVE' : 'SCRUB'}
               </button>
@@ -7872,7 +7935,7 @@ export default function MinimalHud(props: MinimalHudProps) {
 
               <button
                 type="button"
-                onClick={() => setShowMixer((prev) => !prev)}
+                onClick={handleToggleMixer}
                 className={`cursor-pointer rounded-lg border px-2.5 py-1 backdrop-blur-md transition ${
                   showMixer
                     ? 'border-[#E6C79C] bg-[#4A2E1B]'
@@ -7905,6 +7968,22 @@ export default function MinimalHud(props: MinimalHudProps) {
               </button>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={handleToggleControls}
+            className="hidden cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-[#E6C79C]/40 bg-[#4A2E1B]/85 px-2.5 py-1 text-[#FAF5EC] backdrop-blur-md transition hover:bg-[#3A2213] md:order-3 md:inline-flex"
+            title={controlsOpen ? 'Hide settings options' : 'Show settings options'}
+          >
+            {controlsOpen ? (
+              <ChevronRight className="h-3.5 w-3.5" />
+            ) : (
+              <>
+                <Settings2 className="h-3.5 w-3.5" />
+                <span>OPTIONS</span>
+              </>
+            )}
+          </button>
         </div>
       </footer>
     </>
@@ -9129,7 +9208,6 @@ export default function OrihourHomePage() {
       const sessionId = ++playbackSessionRef.current;
       let lastProgressUpdateAt = 0;
 
-      audioEngine.triggerNeedleDrop();
       setIsPlaying(true);
       setProgressRatio(0);
       audioEngine.playRecord(

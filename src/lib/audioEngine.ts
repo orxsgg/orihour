@@ -98,7 +98,7 @@ class OrihourAudioEngine {
   private soundEnabled = true;
   private musicVol = 0.78;
   private rainVol = 0.35;
-  private crackleVol = 0.22;
+  private crackleVol = 0.15;
   private currentWeather: WeatherType = 'CLEAR';
 
   private audioEl: HTMLAudioElement | null = null;
