@@ -67,20 +67,20 @@ export default function EntryGate({
       {/* Dedicated GPU-composited glass shell (no opacity animation so Chromium never drops backdrop-blur) */}
       <div className="isolate flex max-h-[92dvh] w-full max-w-[464px] flex-col overflow-hidden rounded-[26px] border border-[#E6C79C]/26 bg-[#1C140E]/76 text-[#FAF5EC] shadow-[0_32px_90px_-14px_rgba(0,0,0,0.85)] backdrop-blur-2xl [transform:translateZ(0)]">
         <div className="orihour-scroll overflow-y-auto p-5 sm:p-6">
-          {/* Top Meta Pills — Centered 2 rows on Mobile, Compact Centered 1 row on Desktop */}
-          <div className="flex flex-col items-center justify-center gap-2 sm:flex-row sm:flex-wrap sm:justify-center sm:gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6C79C]/25 bg-[#FAF5EC]/8 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-[0.16em] text-[#E6C79C] uppercase">
-              <Disc3 className="h-3 w-3 shrink-0" />
+          {/* Top Meta Pills — Single Centered Horizontal Row on Mobile & Desktop */}
+          <div className="flex flex-row flex-nowrap items-center justify-center gap-1 sm:gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E6C79C]/25 bg-[#FAF5EC]/8 px-2 py-1 font-mono text-[8px] font-semibold tracking-[0.08em] text-[#E6C79C] uppercase sm:gap-1.5 sm:px-2.5 sm:text-[9.5px] sm:tracking-[0.16em]">
+              <Disc3 className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3" />
               PERSONAL LISTENING ROOM
             </span>
 
-            <div className="flex items-center justify-center gap-1.5 font-mono text-[10px] font-semibold text-[#EADBC4]">
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#FAF5EC]/15 bg-[#FAF5EC]/8 px-2.5 py-1">
-                <Clock className="h-3 w-3 text-[#D4AA63]" />
+            <div className="flex shrink-0 items-center justify-center gap-1 font-mono text-[8.5px] font-semibold text-[#EADBC4] sm:gap-1.5 sm:text-[10px]">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FAF5EC]/15 bg-[#FAF5EC]/8 px-2 py-1 sm:px-2.5">
+                <Clock className="h-2.5 w-2.5 shrink-0 text-[#D4AA63] sm:h-3 sm:w-3" />
                 {formatClock(hourDecimal)}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#FAF5EC]/15 bg-[#FAF5EC]/8 px-2.5 py-1 uppercase">
-                <WeatherIcon className="h-3 w-3 text-[#D4AA63]" />
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#FAF5EC]/15 bg-[#FAF5EC]/8 px-2 py-1 uppercase sm:px-2.5">
+                <WeatherIcon className="h-2.5 w-2.5 shrink-0 text-[#D4AA63] sm:h-3 sm:w-3" />
                 {weather}
               </span>
             </div>
