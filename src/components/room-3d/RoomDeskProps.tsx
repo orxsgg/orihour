@@ -1182,6 +1182,7 @@ export default function RoomDeskProps({
           roughnessMap={woodFloor.roughnessMap}
           roughness={0.82}
           metalness={0.0}
+          dithering
         />
       </mesh>
 
@@ -1236,7 +1237,7 @@ export default function RoomDeskProps({
         ))}
       </group>
 
-      {/* Solid Plaster Ceiling Slab (receiveShadow only — zero corner VSM shadow lines) */}
+      {/* Solid Plaster Ceiling Slab (receiveShadow + dithering — zero corner lines & zero banding) */}
       <mesh position={[0, 4.82, 2.0]} receiveShadow>
         <boxGeometry args={[8.8, 0.44, 7.2]} />
         <meshStandardMaterial
@@ -1245,6 +1246,7 @@ export default function RoomDeskProps({
           bumpScale={0.0006}
           color="#F0EBE2"
           roughness={0.92}
+          dithering
         />
       </mesh>
 
@@ -1324,7 +1326,7 @@ export default function RoomDeskProps({
       {/* Mid-Century Walnut Study & Listening Desk */}
       <MidCenturyStudyDesk wood={wood} />
 
-      {/* Front Matte Plaster Window Wall (Single Clean Sun-Facing Shadow Plane via FrontSide) */}
+      {/* Front Matte Plaster Window Wall (Single Clean Sun-Facing Shadow Plane + dithering) */}
       <mesh geometry={frontWallGeo} position={[0, 0, -1.65]} castShadow receiveShadow>
         <meshStandardMaterial
           map={plaster.map}
@@ -1334,10 +1336,11 @@ export default function RoomDeskProps({
           color={wallTint}
           roughness={0.92}
           shadowSide={THREE.FrontSide}
+          dithering
         />
       </mesh>
 
-      {/* Left, Right & Back Matte Plaster Walls (receiveShadow only — zero VSM corner lines/blotches) */}
+      {/* Left, Right & Back Matte Plaster Walls (receiveShadow + dithering — eliminates night circular banding) */}
       <mesh position={[-3.85, 2.3, 2.0]} receiveShadow>
         <boxGeometry args={[0.4, 5.2, 8.0]} />
         <meshStandardMaterial
@@ -1347,6 +1350,7 @@ export default function RoomDeskProps({
           roughnessMap={plaster.roughnessMap}
           color={wallTint}
           roughness={0.92}
+          dithering
         />
       </mesh>
       <mesh position={[3.85, 2.3, 2.0]} receiveShadow>
@@ -1358,6 +1362,7 @@ export default function RoomDeskProps({
           roughnessMap={plaster.roughnessMap}
           color={wallTint}
           roughness={0.92}
+          dithering
         />
       </mesh>
       <mesh position={[0, 2.3, 5.45]} receiveShadow>
@@ -1369,6 +1374,7 @@ export default function RoomDeskProps({
           roughnessMap={plaster.roughnessMap}
           color={wallTint}
           roughness={0.92}
+          dithering
         />
       </mesh>
 
