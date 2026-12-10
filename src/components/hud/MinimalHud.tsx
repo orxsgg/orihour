@@ -74,6 +74,13 @@ const NAV_ITEMS: { id: CameraFocusTarget; label: string }[] = [
 
 const WEATHER_ORDER: WeatherType[] = ['CLEAR', 'CLOUDY', 'RAIN', 'BREEZY'];
 
+const WEATHER_MIXER_LABEL: Record<WeatherType, string> = {
+  RAIN: 'RAIN',
+  BREEZY: 'WIND',
+  CLOUDY: 'BREEZE',
+  CLEAR: 'AMBIENCE (CLEAR)',
+};
+
 export default function MinimalHud(props: MinimalHudProps) {
   const [showMixer, setShowMixer] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -129,6 +136,9 @@ export default function MinimalHud(props: MinimalHudProps) {
     const idx = WEATHER_ORDER.indexOf(props.weather);
     props.onChangeWeather(WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length]);
   };
+
+  const isWeatherSilent = props.weather === 'CLEAR';
+  const weatherSliderLabel = WEATHER_MIXER_LABEL[props.weather];
 
   const hasRecord = Boolean(props.activeVinyl);
   const showTrackNav = Boolean(
@@ -336,25 +346,39 @@ export default function MinimalHud(props: MinimalHudProps) {
           <div className="space-y-2.5">
             {[
               {
+                key: 'music',
                 label: 'MUSIC',
                 val: musicVol,
+                valueText: `${Math.round(musicVol * 100)}%`,
+                dimmed: false,
                 set: (v: number) => handleMixerChange(v, rainVol, crackleVol),
               },
               {
-                label: 'RAIN',
+                key: 'weather',
+                label: weatherSliderLabel,
                 val: rainVol,
+                valueText: isWeatherSilent
+                  ? `QUIET · ${Math.round(rainVol * 100)}%`
+                  : `${Math.round(rainVol * 100)}%`,
+                dimmed: isWeatherSilent,
                 set: (v: number) => handleMixerChange(musicVol, v, crackleVol),
               },
               {
+                key: 'crackle',
                 label: 'CRACKLE',
                 val: crackleVol,
+                valueText: `${Math.round(crackleVol * 100)}%`,
+                dimmed: false,
                 set: (v: number) => handleMixerChange(musicVol, rainVol, v),
               },
             ].map((row) => (
-              <label key={row.label} className="block">
+              <label
+                key={row.key}
+                className={`block transition-opacity ${row.dimmed ? 'opacity-60' : 'opacity-100'}`}
+              >
                 <div className="mb-1 flex justify-between font-mono text-[10px] text-[#FAF5EC]/78">
                   <span>{row.label}</span>
-                  <span>{Math.round(row.val * 100)}%</span>
+                  <span>{row.valueText}</span>
                 </div>
                 <input
                   type="range"
