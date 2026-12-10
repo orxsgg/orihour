@@ -210,7 +210,7 @@ export default function Turntable3D({
   const spinningDiscVisualRef = useRef<THREE.Group>(null);
   const platterSpinRef = useRef<THREE.Group>(null);
   const dockedSleeveAnchorRef = useRef<THREE.Group>(null);
-  const dockedSleeveRef = useRef<THREE.Mesh>(null);
+  const dockedSleeveRef = useRef<THREE.Group>(null);
   const tonearmYawRef = useRef<THREE.Group>(null);
   const tonearmPitchRef = useRef<THREE.Group>(null);
 
@@ -264,7 +264,6 @@ export default function Turntable3D({
       rackBackSlotPos: new THREE.Vector3(-1.04, 1.815, -0.36),
       rackBackAbovePos: new THREE.Vector3(-1.04, 2.56, -0.36),
       liftSleevePos: new THREE.Vector3(),
-      // Staging positions kept strictly IN FRONT of and/or ABOVE the open acrylic lid (z ~ -0.76..-0.52, y <= 2.38)
       prepSleevePos: new THREE.Vector3(-0.38, 2.16, -0.14),
       standPullControl: new THREE.Vector3(1.14, 2.08, -0.34),
       standReceivePos: new THREE.Vector3(0.76, 2.16, -0.04),
@@ -384,7 +383,6 @@ export default function Turntable3D({
         flyingSleeveRef.current.visible = true;
       }
       if (flyingDiscRef.current) {
-        // Keep the new vinyl disc immediately visible & realistically peeking out of its sleeve
         math.tempRightDir.set(1, 0, 0).applyQuaternion(math.startSleeveQuat).normalize();
         flyingDiscRef.current.position
           .copy(transferOrigin)
@@ -445,7 +443,6 @@ export default function Turntable3D({
       dockedSleeveAnchorRef.current.getWorldQuaternion(math.endSleeveQuat);
       spinningDiscRef.current.getWorldPosition(math.endDiscPos);
 
-      // Right-opening staging for old record (completely in front of the acrylic dust cover)
       math.standRightDir.set(1, 0, 0).applyQuaternion(math.standReceiveQuat).normalize();
       math.oldDiscEntryPos
         .copy(math.standReceivePos)
@@ -466,7 +463,6 @@ export default function Turntable3D({
         .copy(math.prepSleevePos)
         .addScaledVector(math.prepRightDir, SLIDE_OUT_OFFSET_X);
       math.newDiscOutQuat.copy(math.prepSleeveQuat).multiply(math.discAlignRot);
-      // Hover slightly forward & high above platter so tilting flat clears the open glass lid cleanly
       math.newDiscAbovePlatterPos.set(
         math.endDiscPos.x,
         math.endDiscPos.y + 0.34,
@@ -478,10 +474,9 @@ export default function Turntable3D({
         onRackCleared();
       }
 
-      // ===== 1. RETURNING OLD VINYL & OLD SLEEVE (100% CLEAR OF GLASS LID) =====
+      // ===== 1. RETURNING OLD VINYL & OLD SLEEVE =====
       if (previousVinyl && returningSleeveRef.current && returningDiscRef.current) {
         if (t < 0.26) {
-          // Move old sleeve smoothly forward-right from easel stand to receiving spot in front of lid
           const sleeveMoveU = smoothstep01(Math.min(1, t / 0.13));
           math.tempVecA.lerpVectors(math.endSleevePos, math.standPullControl, sleeveMoveU);
           math.tempVecB.lerpVectors(math.standPullControl, math.standReceivePos, sleeveMoveU);
@@ -494,7 +489,6 @@ export default function Turntable3D({
 
           returningDiscRef.current.visible = true;
           if (t < 0.14) {
-            // Lift old disc forward & up off platter toward right-side sleeve opening (never touches lid)
             const u = smoothstep01(t / 0.14);
             math.tempVecA.lerpVectors(math.endDiscPos, math.oldDiscLiftControl, u);
             math.tempVecB.lerpVectors(math.oldDiscLiftControl, math.oldDiscEntryPos, u);
@@ -506,7 +500,6 @@ export default function Turntable3D({
             );
             returningDiscRef.current.scale.setScalar(1.0);
           } else {
-            // Slide old disc smoothly into the right jacket opening until resting at peeking offset
             const u = smoothstep01((t - 0.14) / 0.12);
             const curOffset = THREE.MathUtils.lerp(SLIDE_OUT_OFFSET_X, PEEK_OFFSET_X, u);
             returningDiscRef.current.position
@@ -519,7 +512,6 @@ export default function Turntable3D({
             );
           }
         } else {
-          // Carry old sleeve back to rack over & in front of the acrylic lid, keeping vinyl visibly peeking
           if (t < 0.4) {
             const u = smoothstep01((t - 0.26) / 0.14);
             returningSleeveRef.current.position.lerpVectors(
@@ -551,7 +543,6 @@ export default function Turntable3D({
             returningSleeveRef.current.quaternion.copy(math.startSleeveQuat);
           }
 
-          // Lock peeking vinyl inside returning sleeve for seamless handoff into the rack
           math.tempRightDir
             .set(1, 0, 0)
             .applyQuaternion(returningSleeveRef.current.quaternion)
@@ -567,7 +558,7 @@ export default function Turntable3D({
         }
       }
 
-      // ===== 2. NEW VINYL & NEW SLEEVE (CONTINUOUS PEEK -> SMOOTH SLIDE OUT -> CLEAR LID) =====
+      // ===== 2. NEW VINYL & NEW SLEEVE =====
       if (t < 0.56) {
         if (t < 0.26) {
           flyingSleeveRef.current.position.copy(transferOrigin);
@@ -586,7 +577,6 @@ export default function Turntable3D({
           );
         }
 
-        // Keep new vinyl continuously visible & peeking realistically from the right jacket opening
         math.tempRightDir
           .set(1, 0, 0)
           .applyQuaternion(flyingSleeveRef.current.quaternion)
@@ -605,7 +595,6 @@ export default function Turntable3D({
         flyingDiscRef.current.visible = true;
 
         if (t < 0.68) {
-          // Smoothly pull the already-peeking vinyl out from PEEK_OFFSET_X to SLIDE_OUT_OFFSET_X
           const u = smoothstep01((t - 0.56) / 0.12);
           const curOffset = THREE.MathUtils.lerp(PEEK_OFFSET_X, SLIDE_OUT_OFFSET_X, u);
           flyingDiscRef.current.position
@@ -617,7 +606,6 @@ export default function Turntable3D({
             THREE.MathUtils.lerp(PEEK_DISC_SCALE, 1.0, scaleU)
           );
         } else {
-          // Curve smoothly down onto platter while staying clear of the open dust cover
           const u = easeOutCubic((t - 0.68) / 0.12);
           math.tempVecA.lerpVectors(math.newDiscOutPos, math.newDiscAbovePlatterPos, u);
           math.tempVecB.lerpVectors(math.newDiscAbovePlatterPos, math.endDiscPos, u);
@@ -632,7 +620,6 @@ export default function Turntable3D({
           flyingDiscRef.current.scale.setScalar(1.0);
         }
       } else {
-        // Disc sits flat on platter while empty sleeve arcs high & forward around glass lid to stand
         const u = smoothstep01((t - 0.8) / 0.2);
 
         flyingDiscRef.current.visible = true;
@@ -1173,31 +1160,34 @@ export default function Turntable3D({
           <meshStandardMaterial color="#C89B54" roughness={0.25} metalness={0.9} />
         </mesh>
 
+        {/* Docked Sleeve — Exact 0.6 x 0.6 x 0.015 & Material Match with Flying Sleeve (Zero Twitch on Handoff) */}
         <group
           ref={dockedSleeveAnchorRef}
-          position={[0, 0.325, -0.015]}
+          position={[0, 0.335, -0.015]}
           rotation={[-0.14, 0, 0]}
         >
           {sleeveTexture && (
-            <mesh ref={dockedSleeveRef} visible={!isTransferring} castShadow receiveShadow>
-              <boxGeometry args={[0.58, 0.58, 0.015]} />
-              <meshPhysicalMaterial
-                map={sleeveTexture}
-                roughness={0.42}
-                metalness={0.02}
-                clearcoat={0.22}
-                clearcoatRoughness={0.36}
-              />
-              <mesh position={[0.289, 0, 0]}>
-                <boxGeometry args={[0.005, 0.556, 0.0105]} />
+            <group ref={dockedSleeveRef} visible={!isTransferring}>
+              <mesh castShadow receiveShadow>
+                <boxGeometry args={[0.6, 0.6, 0.015]} />
+                <meshPhysicalMaterial
+                  map={sleeveTexture}
+                  roughness={0.42}
+                  metalness={0.02}
+                  clearcoat={0.2}
+                  clearcoatRoughness={0.36}
+                />
+              </mesh>
+              <mesh position={[0.299, 0, 0]}>
+                <boxGeometry args={[0.005, 0.576, 0.0105]} />
                 <meshStandardMaterial color="#EFE7D6" roughness={0.86} />
               </mesh>
-            </mesh>
+            </group>
           )}
         </group>
       </group>
 
-      {/* Animated Transfer Meshes (Matching Jacket Size + Paper Inner Lip + Continuous Peeking Disc) */}
+      {/* Animated Transfer Meshes */}
       {isTransferring && activeVinyl && discTexture && sleeveTexture && (
         <>
           {prevDiscTexture && (
@@ -1208,12 +1198,14 @@ export default function Turntable3D({
 
           {prevSleeveTexture && (
             <group ref={returningSleeveRef}>
-              <mesh castShadow>
+              <mesh castShadow receiveShadow>
                 <boxGeometry args={[0.6, 0.6, 0.015]} />
                 <meshPhysicalMaterial
                   map={prevSleeveTexture}
                   roughness={0.42}
+                  metalness={0.02}
                   clearcoat={0.2}
+                  clearcoatRoughness={0.36}
                 />
               </mesh>
               <mesh position={[0.299, 0, 0]}>
@@ -1224,12 +1216,14 @@ export default function Turntable3D({
           )}
 
           <group ref={flyingSleeveRef}>
-            <mesh castShadow>
+            <mesh castShadow receiveShadow>
               <boxGeometry args={[0.6, 0.6, 0.015]} />
               <meshPhysicalMaterial
                 map={sleeveTexture}
                 roughness={0.42}
+                metalness={0.02}
                 clearcoat={0.2}
+                clearcoatRoughness={0.36}
               />
             </mesh>
             <mesh position={[0.299, 0, 0]}>

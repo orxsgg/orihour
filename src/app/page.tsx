@@ -569,7 +569,6 @@ export default function OrihourHomePage() {
       const sessionId = ++playbackSessionRef.current;
       let lastProgressUpdateAt = 0;
 
-      audioEngine.triggerNeedleDrop();
       setIsPlaying(true);
       setProgressRatio(0);
       audioEngine.playRecord(
