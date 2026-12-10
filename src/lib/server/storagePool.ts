@@ -1003,10 +1003,27 @@ export async function pingStorageAccount(
       const sb = createClient(creds.endpointUrl, creds.secret, {
         auth: { persistSession: false },
       });
+
+      // 1. Cek konektivitas Storage bucket
       const { error } = await sb.storage.from(creds.bucket).list('', { limit: 1 });
       if (error) {
         return { ok: false, statusText: `Error: ${error.message.slice(0, 80)}` };
       }
+
+      // 2. Sentuh Postgres bawaan (Auth DB + PostgREST) agar timer auto-pause 7 hari Supabase Free Tier ter-reset
+      await Promise.allSettled([
+        sb.auth.admin.listUsers({ page: 1, perPage: 1 }),
+        fetch(`${creds.endpointUrl}/rest/v1/`, {
+          method: 'GET',
+          headers: {
+            apikey: creds.secret,
+            Authorization: `Bearer ${creds.secret}`,
+          },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
+        }),
+      ]);
+
       return { ok: true, statusText: 'Online (Active)' };
     }
 
