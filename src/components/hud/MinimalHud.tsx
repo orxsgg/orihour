@@ -566,9 +566,13 @@ export default function MinimalHud(props: MinimalHudProps) {
 
         {/* Controls Container — Right-Aligned Gear + Back Stack on Mobile, Horizontal Bar on Desktop */}
         <div className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#FAF5EC] sm:text-[10.5px] md:flex-row md:items-center md:justify-end">
-          {/* Mobile Options Popover (Anchored to Right Above Gear Icon) */}
+          {/* Mobile Options Popover (Extra vertical clearance above player title) */}
           {controlsOpen && (
-            <div className="absolute right-0 bottom-full z-30 mb-2 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden">
+            <div
+              className={`absolute right-0 bottom-full z-30 flex w-60 flex-col gap-1.5 rounded-2xl border border-[#E6C79C]/35 bg-[#1B120C]/92 p-2.5 shadow-2xl backdrop-blur-xl md:hidden ${
+                props.cameraFocus !== 'DESK' ? 'mb-3.5' : 'mb-7'
+              }`}
+            >
               {props.weatherBadgeText && (
                 <p className="truncate px-1.5 font-mono text-[9px] font-medium text-[#E6C79C]/80">
                   {props.weatherBadgeText}

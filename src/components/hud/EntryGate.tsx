@@ -67,14 +67,14 @@ export default function EntryGate({
       {/* Dedicated GPU-composited glass shell (no opacity animation so Chromium never drops backdrop-blur) */}
       <div className="isolate flex max-h-[92dvh] w-full max-w-[464px] flex-col overflow-hidden rounded-[26px] border border-[#E6C79C]/26 bg-[#1C140E]/76 text-[#FAF5EC] shadow-[0_32px_90px_-14px_rgba(0,0,0,0.85)] backdrop-blur-2xl [transform:translateZ(0)]">
         <div className="orihour-scroll overflow-y-auto p-5 sm:p-6">
-          {/* Top Meta Pills */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Top Meta Pills — Centered 2 rows on Mobile, Compact Centered 1 row on Desktop */}
+          <div className="flex flex-col items-center justify-center gap-2 sm:flex-row sm:flex-wrap sm:justify-center sm:gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6C79C]/25 bg-[#FAF5EC]/8 px-2.5 py-1 font-mono text-[9.5px] font-semibold tracking-[0.16em] text-[#E6C79C] uppercase">
               <Disc3 className="h-3 w-3 shrink-0" />
               PERSONAL LISTENING ROOM
             </span>
 
-            <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#EADBC4]">
+            <div className="flex items-center justify-center gap-1.5 font-mono text-[10px] font-semibold text-[#EADBC4]">
               <span className="inline-flex items-center gap-1 rounded-full border border-[#FAF5EC]/15 bg-[#FAF5EC]/8 px-2.5 py-1">
                 <Clock className="h-3 w-3 text-[#D4AA63]" />
                 {formatClock(hourDecimal)}
@@ -86,18 +86,19 @@ export default function EntryGate({
             </div>
           </div>
 
-          {/* Brand Heading */}
-          <h1 className="mt-4 bg-gradient-to-b from-[#FFF7E8] via-[#F2D9AE] to-[#CFA360] bg-clip-text font-serif text-4xl leading-none tracking-[0.14em] text-transparent sm:text-[44px]">
+          {/* Brand Heading — Centered with Balanced Vertical Breathing Room */}
+          <h1 className="mt-6 bg-gradient-to-b from-[#FFF7E8] via-[#F2D9AE] to-[#CFA360] bg-clip-text pl-[0.14em] text-center font-serif text-4xl leading-none tracking-[0.14em] text-transparent sm:mt-7 sm:text-[44px]">
             ORIHOUR
           </h1>
 
-          <p className="mt-2.5 text-xs leading-relaxed text-[#E3D5C1]/85">
+          {/* Intro Copy — Justified with Centered Last Line */}
+          <p className="mt-4 text-justify text-xs leading-relaxed text-[#E3D5C1]/85 [text-align-last:center]">
             Step inside a quiet 3D listening room — pull records from the rack, drop the
             needle, pin a song postcard, and watch the window shift with the hour.
           </p>
 
           {/* Turntable Status Summary Card */}
-          <div className="mt-4 rounded-2xl border border-[#E6C79C]/18 bg-[#FAF5EC]/6 px-3.5 py-2.5">
+          <div className="mt-5 rounded-2xl border border-[#E6C79C]/18 bg-[#FAF5EC]/6 px-3.5 py-2.5">
             <p className="font-mono text-[9.5px] font-semibold tracking-[0.14em] text-[#D4AA63] uppercase">
               {featuredTitle ? 'ON PLATTER' : 'EMPTY PLATTER'} · {vinylCount} ITEMS ·{' '}
               {phaseLabel.toUpperCase()}
