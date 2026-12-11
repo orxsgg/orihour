@@ -1201,68 +1201,292 @@ function DriftingClouds({
   );
 }
 
-// Fine Multi-Depth Wind-Slanted Outdoor Rain Streaks
-function OutdoorRainStreaks({ active }: { active: boolean }) {
-  const linesRef = useRef<THREE.LineSegments>(null);
-  const count = 420;
+const RAIN_STREAK_VERT = /* glsl */ `
+  attribute vec3 aOrigin;
+  attribute vec4 aParams;
 
-  const { geo, speeds, lengths } = useMemo(() => {
-    const pos = new Float32Array(count * 6);
-    const spd = new Float32Array(count);
-    const lens = new Float32Array(count);
+  uniform float uTime;
+
+  varying vec2 vUv;
+  varying float vDepth;
+  varying float vAlphaVar;
+
+  void main() {
+    vUv = uv;
+    vAlphaVar = aParams.w;
+
+    float fallSpan = 14.5;
+    float slant = 0.145;
+    float travel = mod(uTime * aParams.x + aParams.w * fallSpan, fallSpan);
+
+    vec3 center = aOrigin;
+    center.y = 13.0 - travel;
+    center.x -= travel * slant;
+
+    float halfSpan = 6.8 + (-aOrigin.z) * 0.42;
+    center.x = mod(center.x + halfSpan, halfSpan * 2.0) - halfSpan;
+
+    // Cylindrical billboard around the wind-slanted rain axis (never vanishes edge-on)
+    vec3 upDir = normalize(vec3(slant, 1.0, 0.0));
+    vec3 toCam = normalize(cameraPosition - center);
+    vec3 side = normalize(cross(upDir, toCam));
+
+    vec3 worldPos = center + side * (position.x * aParams.z) + upDir * (position.y * aParams.y);
+    vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
+    vDepth = -mvPos.z;
+
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const RAIN_STREAK_FRAG = /* glsl */ `
+  uniform vec3 uRainColor;
+  uniform float uRainMix;
+
+  varying vec2 vUv;
+  varying float vDepth;
+  varying float vAlphaVar;
+
+  void main() {
+    // Soft Gaussian cross-section (eliminates harsh 1px needle edges)
+    float x = abs(vUv.x - 0.5) * 2.0;
+    float across = exp(-x * x * 6.0) * smoothstep(1.0, 0.18, x);
+
+    // Tapered photographic motion-blur profile: soft leading tip, gentle fading upper tail
+    float headFade = smoothstep(0.0, 0.16, vUv.y);
+    float tailFade = pow(smoothstep(1.0, 0.08, vUv.y), 1.55);
+    float headGleam = 1.0 + exp(-pow((vUv.y - 0.2) * 7.0, 2.0)) * 0.42;
+
+    // Natural depth attenuation into storm mist
+    float depthFade = smoothstep(23.5, 5.2, vDepth) * smoothstep(1.4, 3.2, vDepth);
+
+    float alpha = across * headFade * tailFade * headGleam * depthFade * vAlphaVar * uRainMix * 0.21;
+    if (alpha < 0.002) discard;
+
+    gl_FragColor = vec4(uRainColor, alpha);
+  }
+`;
+
+const RAIN_MIST_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RAIN_MIST_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uRainMix;
+  uniform vec3 uMistColor;
+  uniform float uLayerSeed;
+
+  varying vec2 vUv;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  void main() {
+    // Wind-slanted atmospheric rain sheets drifting across the distant meadow
+    vec2 uv = vUv;
+    uv.x += uv.y * 0.15;
+
+    vec2 p1 = vec2(uv.x * 16.0 + uLayerSeed + uTime * 0.28, uv.y * 2.2 + uTime * 2.4);
+    vec2 p2 = vec2(uv.x * 32.0 - uLayerSeed + uTime * 0.42, uv.y * 3.8 + uTime * 3.7);
+    float sheet = noise(p1) * 0.62 + noise(p2) * 0.38;
+
+    float edgeFade = smoothstep(0.0, 0.2, vUv.x) * smoothstep(1.0, 0.8, vUv.x);
+    float vertFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+
+    float alpha = smoothstep(0.36, 0.84, sheet) * edgeFade * vertFade * uRainMix * 0.085;
+    if (alpha < 0.002) discard;
+
+    gl_FragColor = vec4(uMistColor, alpha);
+  }
+`;
+
+// Soft Photographic Multi-Depth Motion-Blurred Outdoor Rain + Drifting Storm Mist Sheets
+function OutdoorRainStreaks({
+  active,
+  atmosphere,
+}: {
+  active: boolean;
+  atmosphere: AtmosphereState;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const streakMatRef = useRef<THREE.ShaderMaterial>(null);
+  const mistMat1Ref = useRef<THREE.ShaderMaterial>(null);
+  const mistMat2Ref = useRef<THREE.ShaderMaterial>(null);
+  const rainMixRef = useRef(active ? 1 : 0);
+  const elapsedRef = useRef(0);
+  const count = 680;
+
+  const geo = useMemo(() => {
+    const base = new THREE.PlaneGeometry(1, 1);
+    const inst = new THREE.InstancedBufferGeometry();
+    inst.setAttribute('position', base.attributes.position.clone());
+    inst.setAttribute('uv', base.attributes.uv.clone());
+    inst.setIndex(base.index!.clone());
+    base.dispose();
+
+    const origins = new Float32Array(count * 3);
+    const params = new Float32Array(count * 4);
+
     for (let i = 0; i < count; i++) {
-      const x = -11 + hash01(i * 1.7 + 0.2) * 22;
-      const y = 0.2 + hash01(i * 3.1 + 1.4) * 11.5;
-      const z = -2.6 - hash01(i * 5.3 + 2.9) * 15.5;
-      const len = 0.38 + hash01(i * 7.9) * 0.36;
-      const slant = len * 0.14;
-      pos[i * 6 + 0] = x;
-      pos[i * 6 + 1] = y;
-      pos[i * 6 + 2] = z;
-      pos[i * 6 + 3] = x - slant;
-      pos[i * 6 + 4] = y - len;
-      pos[i * 6 + 5] = z;
-      spd[i] = 13.5 + hash01(i * 11.3) * 6.5;
-      lens[i] = len;
+      const r1 = hash01(i * 1.73 + 0.2);
+      const r2 = hash01(i * 3.19 + 1.4);
+      const r3 = hash01(i * 5.47 + 2.9);
+      const r4 = hash01(i * 7.91 + 4.1);
+      const r5 = hash01(i * 11.3 + 6.3);
+
+      // Depth distribution: crisp near window -> softer blurred distant rain
+      const depthNorm = Math.pow(r3, 1.3);
+      const z = -2.35 - depthNorm * 17.5;
+      const halfSpan = 6.8 + (-z) * 0.42;
+      const x = (r1 - 0.5) * 2.0 * halfSpan;
+      const y = r2 * 14.5;
+
+      const speed = 11.5 + (1.0 - depthNorm * 0.35) * 6.5 + r4 * 2.5;
+      const length = 0.42 + (speed / 20.0) * 0.46 + r5 * 0.22;
+      // Ultra-thin near camera, slightly softer/wider in distance for natural atmospheric blur
+      const width = 0.011 + depthNorm * 0.016 + r4 * 0.005;
+      const alphaVar = (0.48 + r5 * 0.52) * (1.0 - depthNorm * 0.35);
+
+      origins[i * 3 + 0] = x;
+      origins[i * 3 + 1] = y;
+      origins[i * 3 + 2] = z;
+
+      params[i * 4 + 0] = speed;
+      params[i * 4 + 1] = length;
+      params[i * 4 + 2] = width;
+      params[i * 4 + 3] = alphaVar;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    return { geo: g, speeds: spd, lengths: lens };
+
+    inst.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origins, 3));
+    inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 4));
+    inst.instanceCount = count;
+    return inst;
   }, []);
 
+  useEffect(() => () => geo.dispose(), [geo]);
+
+  const streakUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uRainMix: { value: active ? 1 : 0 },
+      uRainColor: { value: new THREE.Color('#BAC9D8') },
+    }),
+    []
+  );
+
+  const mistUniforms1 = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uRainMix: { value: active ? 1 : 0 },
+      uMistColor: { value: new THREE.Color('#9AAEC2') },
+      uLayerSeed: { value: 1.7 },
+    }),
+    []
+  );
+
+  const mistUniforms2 = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uRainMix: { value: active ? 1 : 0 },
+      uMistColor: { value: new THREE.Color('#8BA0B6') },
+      uLayerSeed: { value: 8.3 },
+    }),
+    []
+  );
+
+  const rainColScratch = useMemo(() => new THREE.Color(), []);
+
   useFrame((_, delta) => {
-    if (!active || !linesRef.current) return;
     const dt = Math.min(delta, 0.05);
-    const attr = linesRef.current.geometry.attributes.position as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
+    elapsedRef.current += dt;
+    const target = active ? 1 : 0;
+    rainMixRef.current += (target - rainMixRef.current) * Math.min(1, dt * 3.0);
 
-    for (let i = 0; i < count; i++) {
-      const dy = speeds[i] * dt;
-      const dx = dy * 0.14;
-      arr[i * 6 + 0] -= dx;
-      arr[i * 6 + 1] -= dy;
-      arr[i * 6 + 3] -= dx;
-      arr[i * 6 + 4] -= dy;
-
-      if (arr[i * 6 + 1] < -0.6) {
-        const rx = -10.5 + ((arr[i * 6 + 0] + 24.5) % 21);
-        const ry = 10.2 + hash01(i * 4.3) * 2.4;
-        const len = lengths[i];
-        arr[i * 6 + 0] = rx;
-        arr[i * 6 + 1] = ry;
-        arr[i * 6 + 3] = rx - len * 0.14;
-        arr[i * 6 + 4] = ry - len;
-      }
+    const visible = rainMixRef.current > 0.005;
+    if (groupRef.current) {
+      groupRef.current.visible = visible;
     }
-    attr.needsUpdate = true;
+    if (!visible) return;
+
+    rainColScratch
+      .set(atmosphere.skyHorizon)
+      .lerp(new THREE.Color('#D5E2EE'), atmosphere.isNightHud ? 0.24 : 0.45);
+    if (atmosphere.isNightHud) {
+      rainColScratch.multiplyScalar(0.68);
+    }
+
+    if (streakMatRef.current) {
+      streakMatRef.current.uniforms.uTime.value = elapsedRef.current;
+      streakMatRef.current.uniforms.uRainMix.value = rainMixRef.current;
+      streakMatRef.current.uniforms.uRainColor.value.copy(rainColScratch);
+    }
+    if (mistMat1Ref.current) {
+      mistMat1Ref.current.uniforms.uTime.value = elapsedRef.current;
+      mistMat1Ref.current.uniforms.uRainMix.value = rainMixRef.current;
+      mistMat1Ref.current.uniforms.uMistColor.value.copy(rainColScratch);
+    }
+    if (mistMat2Ref.current) {
+      mistMat2Ref.current.uniforms.uTime.value = elapsedRef.current * 0.85;
+      mistMat2Ref.current.uniforms.uRainMix.value = rainMixRef.current;
+      mistMat2Ref.current.uniforms.uMistColor.value.copy(rainColScratch);
+    }
   });
 
-  if (!active) return null;
-
   return (
-    <lineSegments ref={linesRef} geometry={geo}>
-      <lineBasicMaterial color="#B8CBE0" transparent opacity={0.22} depthWrite={false} />
-    </lineSegments>
+    <group ref={groupRef} visible={active}>
+      <mesh geometry={geo} frustumCulled={false}>
+        <shaderMaterial
+          ref={streakMatRef}
+          vertexShader={RAIN_STREAK_VERT}
+          fragmentShader={RAIN_STREAK_FRAG}
+          uniforms={streakUniforms}
+          transparent
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Subtle Parallax Atmospheric Rain-Mist Curtains */}
+      <mesh position={[-0.2, 4.6, -7.2]}>
+        <planeGeometry args={[20, 10]} />
+        <shaderMaterial
+          ref={mistMat1Ref}
+          vertexShader={RAIN_MIST_VERT}
+          fragmentShader={RAIN_MIST_FRAG}
+          uniforms={mistUniforms1}
+          transparent
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh position={[-0.2, 5.4, -14.8]}>
+        <planeGeometry args={[30, 13]} />
+        <shaderMaterial
+          ref={mistMat2Ref}
+          vertexShader={RAIN_MIST_VERT}
+          fragmentShader={RAIN_MIST_FRAG}
+          uniforms={mistUniforms2}
+          transparent
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
   );
 }
 
@@ -1552,8 +1776,8 @@ export default function WindowWorld({
       />
       <NightFireflies active={showFireflies} />
 
-      {/* Fine Multi-Depth Wind-Slanted Outdoor Rain */}
-      <OutdoorRainStreaks active={weather === 'RAIN'} />
+      {/* Soft Multi-Depth Motion-Blurred Outdoor Rain + Storm Mist Curtains */}
+      <OutdoorRainStreaks active={weather === 'RAIN'} atmosphere={atmosphere} />
     </group>
   );
 }
