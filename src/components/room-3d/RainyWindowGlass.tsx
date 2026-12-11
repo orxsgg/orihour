@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { WeatherType } from '@/types/orihour';
 
@@ -12,29 +12,38 @@ interface RainyWindowGlassProps {
 }
 
 const VERTEX_SHADER = /* glsl */ `
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
+  out vec2 vUv;
+  out vec3 vWorldPos;
+  out vec3 vWorldNormal;
+  out vec4 vClipPos;
 
   void main() {
     vUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vClipPos = projectionMatrix * viewMatrix * wp;
+    gl_Position = vClipPos;
   }
 `;
 
-// Architectural 4-pane window glass with realistic isotropic clear-water beads,
-// stick-slip gravity trails, stationary micro-beads, and cleared-condensation wakes.
+// Real-time optical refraction & condensation blur rain-on-glass shader (GLSL3 / WebGL2).
+// Uses 4x MSAA full-resolution backdrop capture clipped strictly to the outdoor world (z <= -1.66)
+// so falling rain and foliage behind the glass stay crisp and anti-aliased.
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uBackdrop;
+  uniform vec2 uBackdropTexel;
   uniform float uTime;
   uniform float uRainMix;
   uniform float uSheenStrength;
+  uniform float uExposure;
 
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
+  in vec2 vUv;
+  in vec3 vWorldPos;
+  in vec3 vWorldNormal;
+  in vec4 vClipPos;
+
+  out vec4 fragColor;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -42,154 +51,188 @@ const FRAGMENT_SHADER = /* glsl */ `
     return fract(p.x * p.y);
   }
 
-  // Returns vec4(body, darkRim, caustic, spec) + writes cleared-mist wake into outWake
-  vec4 slidingDropLayer(
+  // Matches Three.js ACESFilmicToneMapping + sRGB OETF without colliding with built-in chunks
+  vec3 orihourRrtOdtFit(vec3 v) {
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return a / b;
+  }
+
+  vec3 linearToACESsRGB(vec3 lin) {
+    const mat3 inputMat = mat3(
+      vec3(0.59719, 0.07600, 0.02840),
+      vec3(0.35458, 0.90834, 0.13383),
+      vec3(0.04823, 0.01566, 0.83777)
+    );
+    const mat3 outputMat = mat3(
+      vec3( 1.60475, -0.10208, -0.00327),
+      vec3(-0.53108,  1.10813, -0.07276),
+      vec3(-0.07367, -0.00605,  1.07602)
+    );
+
+    vec3 c = lin * (uExposure / 0.6);
+    c = inputMat * c;
+    c = orihourRrtOdtFit(c);
+    c = outputMat * c;
+    c = clamp(c, 0.0, 1.0);
+
+    vec3 low = c * 12.92;
+    vec3 high = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(low, high, step(vec3(0.0031308), c));
+  }
+
+  // Smooth 9-tap circular disk filter + gentle mipmap LOD (zero pixelation or blocky edges)
+  vec3 sampleBackdropSoft(vec2 uv, float blurAmount) {
+    vec2 cUv = clamp(uv, vec2(0.002), vec2(0.998));
+    if (blurAmount <= 0.03) {
+      return linearToACESsRGB(textureLod(uBackdrop, cUv, 0.0).rgb);
+    }
+
+    float lod = blurAmount * 0.95;
+    vec2 r = uBackdropTexel * (blurAmount * 2.6);
+    vec2 d = r * 0.7071;
+
+    vec3 acc = textureLod(uBackdrop, cUv, lod).rgb * 0.28;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2( r.x,  0.0), vec2(0.002), vec2(0.998)), lod).rgb * 0.10;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2(-r.x,  0.0), vec2(0.002), vec2(0.998)), lod).rgb * 0.10;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2( 0.0,  r.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.10;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2( 0.0, -r.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.10;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2( d.x,  d.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.08;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2(-d.x,  d.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.08;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2( d.x, -d.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.08;
+    acc += textureLod(uBackdrop, clamp(cUv + vec2(-d.x, -d.y), vec2(0.002), vec2(0.998)), lod).rgb * 0.08;
+
+    return linearToACESsRGB(acc);
+  }
+
+  // Organic convex water dome: returns vec3(normal.x, normal.y, mask)
+  vec3 waterDome(vec2 dM, float rM, float gravitySag, float seed) {
+    float ang = atan(dM.y, dM.x);
+    float organic = 1.0
+      + 0.08 * sin(ang * 2.0 + seed * 17.3)
+      + 0.05 * cos(ang * 3.0 - seed * 29.1);
+
+    float yN = clamp(dM.y / max(rM, 0.0001), -1.3, 1.3);
+    float widthTaper = mix(1.0 - gravitySag * 0.5, 1.0 + gravitySag * 1.15, smoothstep(-0.75, 0.85, yN));
+    vec2 sVec = vec2(dM.x * widthTaper, dM.y * (1.0 - gravitySag * 0.55)) * organic;
+
+    float dist = length(sVec);
+    float aa = max(fwidth(dist), 0.00025);
+    float subpixelFade = smoothstep(rM * 1.2, rM * 0.32, aa);
+    float mask = (1.0 - smoothstep(rM - aa * 1.15, rM + aa * 0.75, dist)) * subpixelFade;
+    if (mask <= 0.001) return vec3(0.0);
+
+    vec2 n = sVec / max(rM, 0.0001);
+    float r = clamp(length(n), 0.0, 1.0);
+    vec2 domeN = n * (0.82 + 0.32 * r * r) * mask;
+    return vec3(domeN, mask);
+  }
+
+  // Meandering sliding raindrop + wiped condensation wake + pinned trail droplets
+  vec3 slidingRivuletLayer(
     vec2 posM,
     float t,
-    vec2 cellSize,
+    vec2 cellM,
     float speed,
-    float dropScale,
+    float minR,
+    float maxR,
     float spawnCutoff,
     float seed,
-    out float outWake
+    out float outClear
   ) {
-    outWake = 0.0;
+    outClear = 0.0;
 
-    vec2 gv = posM / cellSize;
-    float colId = floor(gv.x);
+    float colId = floor(posM.x / cellM.x);
     float colRnd = hash21(vec2(colId, seed * 7.13));
 
-    // Monotonic stick-slip downward scroll (dy/dt <= 0.85 so droplets never creep upward)
-    float dropTime = t * speed * (0.78 + colRnd * 0.44) + colRnd * 19.3;
-    gv.y += dropTime;
+    float colSpeed = speed * (0.68 + colRnd * 0.64);
+    float scrollY = t * colSpeed + colRnd * 37.9;
+    vec2 gv = vec2(posM.x / cellM.x, posM.y / cellM.y + scrollY);
 
     vec2 id = floor(gv);
     vec2 f = fract(gv) - 0.5;
 
     float rnd = hash21(id + vec2(seed * 13.7, colId * 3.1));
-    if (rnd < spawnCutoff) return vec4(0.0);
+    if (rnd < spawnCutoff) return vec3(0.0);
 
-    // World-Y-locked subtle meandering path so trail beads stay aligned with the drop's real track
-    float wobble =
-      sin(posM.y * 18.0 + colRnd * 6.2831) * 0.55 +
-      sin(posM.y * 34.0 + rnd * 6.2831) * 0.25;
-    float xCenter = (rnd - 0.5) * 0.42 + wobble * 0.075;
+    float colBaseX = (hash21(vec2(colId, seed * 3.9)) - 0.5) * 0.24;
+    float meander =
+      sin(posM.y * 11.0 + colRnd * 6.2831) * 0.08 +
+      sin(posM.y * 23.0 + colRnd * 13.1) * 0.032 +
+      sin(posM.y * 41.0 + colRnd * 4.7) * 0.012;
+    float xCenter = colBaseX + (rnd - 0.5) * 0.16 + meander;
 
-    float phase = dropTime * 2.15 + rnd * 6.2831;
-    float yCenter = 0.25 * sin(phase + 0.48 * sin(phase));
+    float phase = scrollY * 2.1 + rnd * 6.2831;
+    float yCenter = 0.24 * sin(phase + 0.38 * sin(phase));
 
-    // Convert offset to exact world meters (isotropic — zero vertical stretching!)
-    vec2 dM = (f - vec2(xCenter, yCenter)) * cellSize;
-    float rM = (0.0044 + fract(rnd * 17.3) * 0.0034) * dropScale;
+    vec2 dM = (f - vec2(xCenter, yCenter)) * cellM;
+    float rM = mix(minR, maxR, fract(rnd * 17.3));
 
-    // Natural gravity-sagged round bead (slightly plumper bottom, gently tapered top)
-    float yNorm = clamp(dM.y / max(rM, 0.0001), -1.2, 1.3);
-    float widthTaper = mix(0.93, 1.15, smoothstep(-0.75, 0.95, yNorm));
-    vec2 dropVec = vec2(dM.x * widthTaper, dM.y * 0.88);
-    float dropDist = length(dropVec);
+    vec3 head = waterDome(dM, rM, 0.16, rnd + seed);
 
-    float dropBody = smoothstep(rM, rM * 0.72, dropDist);
-    vec2 nXY = dropVec / max(rM, 0.0001);
-    float edge = clamp(length(nXY), 0.0, 1.0);
+    float topFade = 1.0 - smoothstep(0.06, 0.47, f.y);
+    float behind = smoothstep(0.0, rM * 1.5, dM.y) * topFade;
+    float trackHalfW = rM * (1.22 + 0.2 * sin(posM.y * 34.0 + colRnd * 9.0));
+    outClear = smoothstep(trackHalfW, trackHalfW * 0.28, abs(dM.x)) * behind;
 
-    // Clear-water droplet optics: crisp outer/upper refractive shadow, lower sky caustic, pinpoint specular
-    float darkRim =
-      (smoothstep(0.56, 0.96, edge) * 0.68 + smoothstep(0.18, 0.88, nXY.y) * 0.42) * dropBody;
-    float caustic =
-      smoothstep(0.26, 0.92, -nXY.y) * smoothstep(0.98, 0.46, edge) * dropBody;
-    float spec =
-      smoothstep(0.34, 0.05, length(nXY - vec2(-0.32, 0.40))) * dropBody;
-
-    // Subtle cleared-mist wake behind the sliding drop (no solid line!)
-    float topFade = 1.0 - smoothstep(0.16, 0.46, f.y);
-    float behindMask = smoothstep(rM * 0.4, rM * 1.8, dM.y) * topFade;
-    outWake = smoothstep(rM * 1.15, rM * 0.25, abs(dM.x)) * behindMask;
-
-    // Sparse, stationary world-locked micro-beads left behind on the glass (never move with drop)
-    float beadStep = 0.021;
+    float beadStep = 0.034;
     float beadId = floor(posM.y / beadStep);
     float beadRnd = hash21(vec2(colId * 11.9 + seed * 5.3, beadId));
-    float beadPresent = step(0.58, beadRnd);
-    float beadLocalY = (fract(posM.y / beadStep) - 0.5) * beadStep;
-    float beadJitterX = (hash21(vec2(beadId * 3.7, colId + seed)) - 0.5) * rM * 0.65;
-    float beadR =
-      (0.0011 + fract(beadRnd * 23.1) * 0.0014) *
-      dropScale *
-      (0.45 + 0.55 * topFade);
+    vec3 trailBead = vec3(0.0);
 
-    vec2 bVec = vec2(dM.x - beadJitterX, beadLocalY);
-    float bDist = length(bVec);
-    float trailWindow = smoothstep(rM * 1.35, rM * 2.5, dM.y) * topFade;
-    float beadBody = smoothstep(beadR, beadR * 0.55, bDist) * beadPresent * trailWindow;
-    vec2 bN = bVec / max(beadR, 0.0001);
-    float beadEdge = clamp(length(bN), 0.0, 1.0);
+    if (beadRnd > 0.46 && behind > 0.02 && dM.y > rM * 1.3) {
+      float beadLocalY = (fract(posM.y / beadStep) - 0.5) * beadStep;
+      float beadJitterX = (hash21(vec2(beadId * 3.7, colId + seed)) - 0.5) * rM * 0.65;
+      float beadR = mix(0.0020, 0.0044, fract(beadRnd * 23.1)) * (0.45 + 0.55 * topFade);
+      trailBead = waterDome(vec2(dM.x - beadJitterX, beadLocalY), beadR, 0.05, beadRnd) * behind;
+    }
 
-    float beadRim = smoothstep(0.52, 0.96, beadEdge) * beadBody * 0.72;
-    float beadCaustic = smoothstep(0.25, 0.9, -bN.y) * beadBody * 0.75;
-    float beadSpec =
-      smoothstep(0.38, 0.06, length(bN - vec2(-0.28, 0.36))) * beadBody * 0.8;
-
-    return vec4(
-      max(dropBody, beadBody * 0.82),
-      max(darkRim, beadRim),
-      max(caustic, beadCaustic),
-      max(spec, beadSpec)
-    );
+    if (trailBead.z > head.z) {
+      return trailBead;
+    }
+    return vec3(head.xy + trailBead.xy * 0.4, max(head.z, trailBead.z));
   }
 
-  // Round, stationary condensation droplets scattered naturally across the glass
-  vec4 staticBeadLayer(
+  vec3 staticDropLayer(
     vec2 posM,
     float t,
-    float cellSizeM,
+    float cellM,
+    float minR,
+    float maxR,
     float spawnCutoff,
     float seed
   ) {
-    vec2 gv = posM / cellSizeM;
+    vec2 gv = posM / cellM;
     vec2 id = floor(gv);
     vec2 f = fract(gv) - 0.5;
 
     float n1 = hash21(id + vec2(seed * 17.1, seed * 5.3));
-    if (n1 < spawnCutoff) return vec4(0.0);
+    if (n1 < spawnCutoff) return vec3(0.0);
 
     float n2 = hash21(id * 2.13 + vec2(19.7, 3.1 + seed));
-    vec2 offset = (vec2(fract(n1 * 13.7), n2) - 0.5) * 0.54;
-    vec2 dM = (f - offset) * cellSizeM;
+    float n3 = hash21(id * 3.71 + vec2(7.3, 41.9 + seed));
+    vec2 offset = (vec2(fract(n1 * 13.7), n2) - 0.5) * 0.64;
+    vec2 dM = (f - offset) * cellM;
 
-    float rM = cellSizeM * (0.085 + fract(n1 * 29.3) * 0.115);
-    float shimmer = 0.84 + 0.16 * sin(t * 0.35 + n2 * 6.2831);
+    float life = 0.88 + 0.12 * sin(t * 0.16 + n2 * 6.2831);
+    float rM = mix(minR, maxR, pow(n3, 1.65)) * life;
 
-    float dist = length(dM);
-    float body = smoothstep(rM, rM * 0.62, dist) * shimmer;
-    if (body <= 0.001) return vec4(0.0);
-
-    vec2 nXY = dM / max(rM, 0.0001);
-    float edge = clamp(length(nXY), 0.0, 1.0);
-
-    float darkRim = smoothstep(0.55, 0.96, edge) * body * 0.65;
-    float caustic = smoothstep(0.22, 0.92, -nXY.y) * body * 0.72;
-    float spec = smoothstep(0.36, 0.06, length(nXY - vec2(-0.30, 0.38))) * body * 0.85;
-
-    return vec4(body, darkRim, caustic, spec);
+    return waterDome(dM, rM, 0.08, n1 + n2);
   }
 
   void main() {
-    // 4-pane architectural casement quadrant coordinates
     vec2 paneUv = fract(vUv * 2.0);
     vec2 edgeDist = min(paneUv, 1.0 - paneUv);
     float minEdge = min(edgeDist.x, edgeDist.y);
 
-    // Physical rubber glazing gasket & beveled wood-mullion contact shadow inside each pane
     float gasketMask = 1.0 - smoothstep(0.0, 0.011, minEdge);
     float mullionAO = (1.0 - smoothstep(0.008, 0.055, minEdge)) * 0.13;
     float bevelCatchlight = exp(-pow((minEdge - 0.016) * 180.0, 2.0)) * 0.16;
 
-    // View-dependent Schlick Fresnel glass reflection
     vec3 V = normalize(cameraPosition - vWorldPos);
     float cosTheta = clamp(abs(dot(normalize(vWorldNormal), V)), 0.0, 1.0);
     float fresnel = 0.04 + 0.34 * pow(1.0 - cosTheta, 3.5);
 
-    // Soft double-pane diagonal architectural daylight & warm room reflection bands
     float diag = paneUv.x * 0.72 + paneUv.y * 0.68;
     float band1 = exp(-pow((diag - 0.46) * 8.5, 2.0)) * 0.13;
     float band2 = exp(-pow((diag - 0.66) * 14.0, 2.0)) * 0.075;
@@ -197,75 +240,83 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     float glassReflection = (band1 + band2 + cornerSheen + bevelCatchlight + fresnel * 0.55) * uSheenStrength;
     vec3 skySheenCol = mix(vec3(0.89, 0.95, 1.0), vec3(1.0, 0.95, 0.86), 0.18);
-    vec3 col = mix(skySheenCol, vec3(0.09, 0.07, 0.06), clamp(gasketMask * 0.85 + mullionAO * 1.4, 0.0, 0.95));
-    float alpha = 0.045 * uSheenStrength + glassReflection + gasketMask * 0.52 + mullionAO;
+    vec3 dryCol = mix(skySheenCol, vec3(0.09, 0.07, 0.06), clamp(gasketMask * 0.85 + mullionAO * 1.4, 0.0, 0.95));
+    float dryAlpha = 0.045 * uSheenStrength + glassReflection + gasketMask * 0.52 + mullionAO;
 
-    if (uRainMix > 0.005) {
-      vec2 posM = vUv * vec2(2.94, 1.68);
-
-      float wake1 = 0.0;
-      float wake2 = 0.0;
-      vec4 bigSlides = slidingDropLayer(posM, uTime, vec2(0.105, 0.42), 0.25, 1.0, 0.56, 1.0, wake1);
-      vec4 midSlides = slidingDropLayer(posM + vec2(0.052, 0.17), uTime * 1.08, vec2(0.070, 0.29), 0.34, 0.72, 0.62, 2.7, wake2);
-
-      float wakeClear = clamp(wake1 + wake2 * 0.75, 0.0, 1.0);
-      float staticKeep = 1.0 - wakeClear * 0.85;
-
-      vec4 micro1 = staticBeadLayer(posM, uTime, 0.025, 0.56, 4.1) * staticKeep;
-      vec4 micro2 = staticBeadLayer(posM + vec2(0.011, 0.007), uTime * 0.8, 0.015, 0.60, 7.9) * staticKeep;
-
-      float dropBody = clamp(
-        bigSlides.x * 0.95 + midSlides.x * 0.75 + micro1.x * 0.55 + micro2.x * 0.38,
-        0.0,
-        1.0
-      );
-      float darkRim = clamp(
-        bigSlides.y * 0.95 + midSlides.y * 0.75 + micro1.y * 0.52 + micro2.y * 0.35,
-        0.0,
-        1.0
-      );
-      float caustic = clamp(
-        bigSlides.z * 0.95 + midSlides.z * 0.78 + micro1.z * 0.55 + micro2.z * 0.38,
-        0.0,
-        1.0
-      );
-      float spec = clamp(
-        bigSlides.w * 1.0 + midSlides.w * 0.8 + micro1.w * 0.55 + micro2.w * 0.35,
-        0.0,
-        1.0
-      );
-
-      // Soft condensation mist around pane perimeter, cleared where drops slid down
-      float mistEdge = 1.0 - smoothstep(0.0, 0.26, minEdge);
-      float mistAlpha = (0.024 + mistEdge * 0.078) * (1.0 - wakeClear * 0.78) * uRainMix;
-
-      // Translucent clear-water shading (almost clear center, crisp dark rim + bright lower caustic & glint)
-      vec3 dropColor = vec3(0.56, 0.64, 0.73);
-      dropColor = mix(dropColor, vec3(0.06, 0.09, 0.13), clamp(darkRim * 0.88, 0.0, 0.88));
-      dropColor = mix(dropColor, vec3(0.86, 0.92, 0.98), clamp(caustic * 0.82, 0.0, 0.82));
-      dropColor = mix(dropColor, vec3(1.0, 1.0, 1.0), clamp(spec * 0.95, 0.0, 0.95));
-
-      float dropAlpha = (
-        dropBody * 0.055 +
-        darkRim * 0.24 +
-        caustic * 0.28 +
-        spec * 0.50
-      ) * uRainMix;
-
-      vec3 mistColor = vec3(0.76, 0.82, 0.88);
-      float totalRainAlpha = mistAlpha + dropAlpha;
-      vec3 combinedRainCol = mix(
-        mistColor,
-        dropColor,
-        clamp(dropAlpha / max(totalRainAlpha, 0.0001), 0.0, 1.0)
-      );
-
-      float paneMask = 1.0 - gasketMask;
-      col = mix(col, combinedRainCol, clamp(totalRainAlpha * 1.9 * paneMask, 0.0, 0.94));
-      alpha = clamp(alpha * (1.0 - uRainMix * 0.28) + totalRainAlpha * paneMask, 0.0, 0.74);
+    if (uRainMix <= 0.005) {
+      fragColor = vec4(dryCol, dryAlpha);
+      return;
     }
 
-    gl_FragColor = vec4(col, alpha);
+    vec2 screenUv = (vClipPos.xy / vClipPos.w) * 0.5 + 0.5;
+    vec2 posM = vUv * vec2(2.94, 1.68);
+    float paneMask = 1.0 - gasketMask;
+    float frameDamp = smoothstep(0.006, 0.036, minEdge);
+
+    float clear1 = 0.0;
+    float clear2 = 0.0;
+    vec3 slide1 = slidingRivuletLayer(posM, uTime, vec2(0.165, 0.52), 0.19, 0.0068, 0.0112, 0.44, 1.0, clear1);
+    vec3 slide2 = slidingRivuletLayer(posM + vec2(0.081, 0.23), uTime * 1.07, vec2(0.112, 0.36), 0.27, 0.0044, 0.0074, 0.52, 2.7, clear2);
+
+    float wipeTrack = clamp(clear1 + clear2 * 0.85, 0.0, 1.0);
+    float staticSurvival = 1.0 - wipeTrack * 0.92;
+
+    mat2 rotA = mat2(0.96, -0.28, 0.28, 0.96);
+    mat2 rotB = mat2(0.92,  0.39, -0.39, 0.92);
+    vec3 stLarge = staticDropLayer(posM, uTime, 0.084, 0.0048, 0.0094, 0.56, 4.1) * staticSurvival;
+    vec3 stMed   = staticDropLayer(rotA * posM + vec2(0.037, 0.019), uTime * 0.9, 0.044, 0.0028, 0.0058, 0.44, 7.3) * staticSurvival;
+    vec3 stFine  = staticDropLayer(rotB * posM + vec2(0.017, 0.011), uTime * 0.7, 0.024, 0.0018, 0.0034, 0.38, 11.9) * staticSurvival;
+
+    vec2 dropNormal = stFine.xy * 0.72;
+    float dropMask = stFine.z * 0.8;
+
+    dropNormal = mix(dropNormal, stMed.xy * 0.9, stMed.z);
+    dropMask = max(dropMask, stMed.z * 0.92);
+
+    dropNormal = mix(dropNormal, stLarge.xy, stLarge.z);
+    dropMask = max(dropMask, stLarge.z);
+
+    dropNormal = mix(dropNormal, slide2.xy, slide2.z);
+    dropMask = max(dropMask, slide2.z);
+
+    dropNormal = mix(dropNormal, slide1.xy * 1.15, slide1.z);
+    dropMask = max(dropMask, slide1.z);
+
+    vec2 totalN = dropNormal * frameDamp;
+
+    float mistEdge = 1.0 - smoothstep(0.0, 0.28, minEdge);
+    float baseBlur = mix(0.48, 1.18, mistEdge) * (1.0 - wipeTrack * 0.85);
+    float finalBlur = mix(baseBlur, 0.0, clamp(dropMask * 1.3, 0.0, 1.0)) * uRainMix;
+
+    float refractStrength = 0.042 * dropMask * uRainMix * frameDamp;
+    vec2 refractedUv = screenUv - totalN * refractStrength;
+
+    vec3 backdropCol = sampleBackdropSoft(refractedUv, finalBlur);
+
+    float nLen = clamp(length(dropNormal), 0.0, 1.0);
+    float bgLuma = dot(backdropCol, vec3(0.2126, 0.7152, 0.0722));
+
+    float meniscusRim = smoothstep(0.72, 0.98, nLen) * dropMask * uRainMix;
+    backdropCol *= 1.0 - meniscusRim * mix(0.22, 0.44, clamp(bgLuma * 1.4, 0.0, 1.0));
+
+    float caustic = smoothstep(0.12, 0.86, -dropNormal.y) * smoothstep(0.98, 0.44, nLen) * dropMask * uRainMix;
+    backdropCol += (backdropCol * 0.34 + vec3(0.09, 0.11, 0.13) * max(0.28, bgLuma)) * caustic;
+
+    vec3 N3 = normalize(vec3(dropNormal * 1.35, sqrt(max(0.05, 1.0 - min(0.95, dot(dropNormal, dropNormal))))));
+    vec3 L = normalize(vec3(-0.34, 0.66, 0.67));
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(dot(N3, H), 0.0), 54.0) * dropMask * uRainMix;
+    float specScale = mix(0.26, 0.82, clamp(bgLuma * 1.8, 0.0, 1.0));
+    backdropCol += vec3(0.95, 0.98, 1.0) * spec * specScale;
+
+    float mistVeil = (0.018 + mistEdge * 0.055) * (1.0 - wipeTrack * 0.88) * (1.0 - dropMask * 0.85) * uRainMix;
+    backdropCol = mix(backdropCol, vec3(0.76, 0.82, 0.88) * max(0.32, bgLuma + 0.16), mistVeil);
+
+    vec3 finalCol = mix(backdropCol, skySheenCol, clamp((0.025 + glassReflection) * (1.0 - uRainMix * 0.38) * paneMask, 0.0, 0.42));
+    finalCol = mix(finalCol, vec3(0.09, 0.07, 0.06), clamp(gasketMask * 0.88 + mullionAO * 1.35, 0.0, 0.95));
+
+    float blendIn = smoothstep(0.0, 0.22, uRainMix);
+    fragColor = mix(vec4(dryCol, dryAlpha), vec4(finalCol, 1.0), blendIn);
   }
 `;
 
@@ -274,21 +325,61 @@ export default function RainyWindowGlass({
   onCycleWeather,
   onHoverLabel,
 }: RainyWindowGlassProps) {
+  const { gl, scene, camera } = useThree();
+  const meshRef = useRef<THREE.Mesh>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
   const rainMixRef = useRef(weather === 'RAIN' ? 1 : 0);
   const elapsedRef = useRef(0);
+  const sizeScratch = useMemo(() => new THREE.Vector2(), []);
+  const rtDimsRef = useRef({ w: 1280, h: 720 });
 
-  const uniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uRainMix: { value: weather === 'RAIN' ? 1 : 0 },
-      uSheenStrength: { value: 1.0 },
-    }),
+  // Global clipping plane strictly behind the front wall (z <= -1.66) so indoor room geometry
+  // never bleeds into backdrop refraction.
+  const outdoorClipPlane = useMemo(
+    () => new THREE.Plane(new THREE.Vector3(0, 0, -1), -1.66),
     []
   );
 
+  // Full-resolution 4x MSAA mipmapped render target so outdoor falling rain & trees never pixelate
+  const backdropRT = useMemo(() => {
+    const isWebGL2 = gl.capabilities.isWebGL2;
+    const supportsHalfFloat =
+      isWebGL2 &&
+      (gl.extensions.has('EXT_color_buffer_float') ||
+        gl.extensions.has('EXT_color_buffer_half_float'));
+
+    return new THREE.WebGLRenderTarget(1280, 720, {
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      generateMipmaps: true,
+      samples: isWebGL2 ? 4 : 0,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+  }, [gl]);
+
+  useEffect(() => {
+    return () => {
+      backdropRT.dispose();
+    };
+  }, [backdropRT]);
+
+  const uniforms = useMemo(
+    () => ({
+      uBackdrop: { value: backdropRT.texture },
+      uBackdropTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+      uTime: { value: 0 },
+      uRainMix: { value: weather === 'RAIN' ? 1 : 0 },
+      uSheenStrength: { value: 1.0 },
+      uExposure: { value: 0.96 },
+    }),
+    [backdropRT]
+  );
+
   useFrame((_, delta) => {
-    if (!matRef.current) return;
+    if (!matRef.current || !meshRef.current) return;
     const dt = Math.min(delta, 0.05);
     elapsedRef.current += dt;
 
@@ -297,7 +388,7 @@ export default function RainyWindowGlass({
 
     const targetSheen =
       weather === 'RAIN'
-        ? 0.55
+        ? 0.42
         : weather === 'CLOUDY'
         ? 0.95
         : weather === 'BREEZY'
@@ -306,13 +397,46 @@ export default function RainyWindowGlass({
 
     matRef.current.uniforms.uTime.value = elapsedRef.current;
     matRef.current.uniforms.uRainMix.value = rainMixRef.current;
+    matRef.current.uniforms.uExposure.value = gl.toneMappingExposure || 0.96;
     matRef.current.uniforms.uSheenStrength.value +=
       (targetSheen - matRef.current.uniforms.uSheenStrength.value) * Math.min(1, dt * 4.0);
+
+    // Only run the outdoor backdrop capture pass while rain is active/fading (zero cost in dry weather)
+    if (rainMixRef.current > 0.005) {
+      gl.getDrawingBufferSize(sizeScratch);
+      if (sizeScratch.x > 0 && sizeScratch.y > 0) {
+        const aspect = sizeScratch.x / sizeScratch.y;
+        const targetW = Math.min(1920, Math.max(640, Math.round(sizeScratch.x)));
+        const targetH = Math.max(360, Math.round(targetW / aspect));
+        if (targetW !== rtDimsRef.current.w || targetH !== rtDimsRef.current.h) {
+          rtDimsRef.current = { w: targetW, h: targetH };
+          backdropRT.setSize(targetW, targetH);
+          matRef.current.uniforms.uBackdropTexel.value.set(1 / targetW, 1 / targetH);
+        }
+      }
+
+      const mesh = meshRef.current;
+      const prevTarget = gl.getRenderTarget();
+      const prevShadowAuto = gl.shadowMap.autoUpdate;
+      const prevClipPlanes = gl.clippingPlanes;
+
+      mesh.visible = false;
+      gl.shadowMap.autoUpdate = false;
+      gl.clippingPlanes = [outdoorClipPlane];
+      gl.setRenderTarget(backdropRT);
+      gl.clear();
+      gl.render(scene, camera);
+      gl.setRenderTarget(prevTarget);
+      gl.clippingPlanes = prevClipPlanes;
+      gl.shadowMap.autoUpdate = prevShadowAuto;
+      mesh.visible = true;
+    }
   });
 
   return (
     <group position={[-0.15, 2.45, -1.24]}>
       <mesh
+        ref={meshRef}
         onClick={(e) => {
           e.stopPropagation();
           onCycleWeather();
@@ -330,11 +454,13 @@ export default function RainyWindowGlass({
         <planeGeometry args={[2.94, 1.68]} />
         <shaderMaterial
           ref={matRef}
+          glslVersion={THREE.GLSL3}
           vertexShader={VERTEX_SHADER}
           fragmentShader={FRAGMENT_SHADER}
           uniforms={uniforms}
           transparent
           depthWrite={false}
+          toneMapped={false}
         />
       </mesh>
     </group>
