@@ -42,7 +42,8 @@ interface Keyframe {
 }
 
 // Calibrated to Central Kalimantan (WIB / UTC+7) solar cycle:
-// Dawn ~04:15-05:15 | Sunrise ~05:05 | Solar Noon ~11:11 | Golden Hour ~15:45-17:15 | Sunset ~17:18 | Dusk ~17:20-18:20
+// Dawn ~04:15-05:15 | Sunrise ~05:05 | Solar Noon ~11:15-13:50 | Golden Hour ~15:45-17:15 | Sunset ~17:18 | Dusk ~17:20-18:20
+// Balanced indoor bounce curve: Night (cozy) -> Dawn (soft) -> Morning (gentle) -> Midday (brightest, non-glaring) -> Golden Hour -> Night
 const KEYFRAMES: Keyframe[] = [
   {
     hour: 0.0,
@@ -52,10 +53,10 @@ const KEYFRAMES: Keyframe[] = [
     fog: '#0F1A2E',
     sunColor: '#A8C4F5',
     sunIntensity: 0.42,
-    hemiIntensity: 0.56,
+    hemiIntensity: 0.58,
     roomFillColor: '#FFD2A0',
-    roomFillIntensity: 0.56,
-    envIntensity: 0.36,
+    roomFillIntensity: 0.64,
+    envIntensity: 0.38,
     wallTint: '#948B82',
     starOpacity: 1.0,
   },
@@ -66,12 +67,12 @@ const KEYFRAMES: Keyframe[] = [
     skyHorizon: '#2B3A5C',
     fog: '#18243E',
     sunColor: '#A6C0EC',
-    sunIntensity: 0.46,
+    sunIntensity: 0.45,
     hemiIntensity: 0.6,
     roomFillColor: '#FFD8AC',
-    roomFillIntensity: 0.54,
+    roomFillIntensity: 0.62,
     envIntensity: 0.4,
-    wallTint: '#9C938A',
+    wallTint: '#9B9289',
     starOpacity: 0.72,
   },
   {
@@ -81,12 +82,12 @@ const KEYFRAMES: Keyframe[] = [
     skyHorizon: '#F4B884',
     fog: '#CFA18A',
     sunColor: '#FFB673',
-    sunIntensity: 1.42,
-    hemiIntensity: 0.88,
-    roomFillColor: '#FFE6CC',
-    roomFillIntensity: 0.46,
-    envIntensity: 0.68,
-    wallTint: '#DFD4C8',
+    sunIntensity: 1.05,
+    hemiIntensity: 0.68,
+    roomFillColor: '#FFE4C8',
+    roomFillIntensity: 0.54,
+    envIntensity: 0.5,
+    wallTint: '#C8BCB0',
     starOpacity: 0.06,
   },
   {
@@ -95,13 +96,13 @@ const KEYFRAMES: Keyframe[] = [
     skyBottom: '#8EC6F2',
     skyHorizon: '#E4F0F8',
     fog: '#C6DFEE',
-    sunColor: '#FFF5DC',
-    sunIntensity: 2.35,
-    hemiIntensity: 1.15,
-    roomFillColor: '#FFFDF8',
-    roomFillIntensity: 0.38,
-    envIntensity: 0.88,
-    wallTint: '#F4EFE6',
+    sunColor: '#FFF3D6',
+    sunIntensity: 1.5,
+    hemiIntensity: 0.82,
+    roomFillColor: '#FFF8EE',
+    roomFillIntensity: 0.66,
+    envIntensity: 0.62,
+    wallTint: '#D8CFC2',
     starOpacity: 0,
   },
   {
@@ -111,12 +112,27 @@ const KEYFRAMES: Keyframe[] = [
     skyHorizon: '#E2EFF8',
     fog: '#CBE2F2',
     sunColor: '#FFFDF7',
-    sunIntensity: 2.55,
-    hemiIntensity: 1.22,
-    roomFillColor: '#FFFFFF',
-    roomFillIntensity: 0.36,
-    envIntensity: 0.94,
-    wallTint: '#F8F4EC',
+    sunIntensity: 1.95,
+    hemiIntensity: 1.08,
+    roomFillColor: '#FFFDF8',
+    roomFillIntensity: 0.96,
+    envIntensity: 0.78,
+    wallTint: '#DFD7CB',
+    starOpacity: 0,
+  },
+  {
+    hour: 13.8,
+    skyTop: '#2260C2',
+    skyBottom: '#8EC5F0',
+    skyHorizon: '#E5F0F7',
+    fog: '#CEE2F0',
+    sunColor: '#FFFBF0',
+    sunIntensity: 1.9,
+    hemiIntensity: 1.04,
+    roomFillColor: '#FFFBF4',
+    roomFillIntensity: 0.92,
+    envIntensity: 0.76,
+    wallTint: '#DDD5C8',
     starOpacity: 0,
   },
   {
@@ -125,13 +141,13 @@ const KEYFRAMES: Keyframe[] = [
     skyBottom: '#98C4E6',
     skyHorizon: '#EFE4D2',
     fog: '#D6DFEA',
-    sunColor: '#FFEFCA',
-    sunIntensity: 2.3,
-    hemiIntensity: 1.1,
-    roomFillColor: '#FFF8EC',
-    roomFillIntensity: 0.42,
-    envIntensity: 0.86,
-    wallTint: '#F2EAE0',
+    sunColor: '#FFEDC6',
+    sunIntensity: 1.65,
+    hemiIntensity: 0.9,
+    roomFillColor: '#FFF5E6',
+    roomFillIntensity: 0.76,
+    envIntensity: 0.66,
+    wallTint: '#D8CEBF',
     starOpacity: 0,
   },
   {
@@ -140,13 +156,13 @@ const KEYFRAMES: Keyframe[] = [
     skyBottom: '#DA8350',
     skyHorizon: '#FBBF78',
     fog: '#DE9F74',
-    sunColor: '#FF9E44',
-    sunIntensity: 2.1,
-    hemiIntensity: 0.96,
-    roomFillColor: '#FFE8CE',
-    roomFillIntensity: 0.5,
-    envIntensity: 0.76,
-    wallTint: '#E9DBC8',
+    sunColor: '#FF9B42',
+    sunIntensity: 1.4,
+    hemiIntensity: 0.74,
+    roomFillColor: '#FFE5C6',
+    roomFillIntensity: 0.6,
+    envIntensity: 0.54,
+    wallTint: '#CFC1AE',
     starOpacity: 0,
   },
   {
@@ -156,12 +172,12 @@ const KEYFRAMES: Keyframe[] = [
     skyHorizon: '#B86A60',
     fog: '#47364F',
     sunColor: '#D47F8A',
-    sunIntensity: 0.72,
-    hemiIntensity: 0.66,
+    sunIntensity: 0.58,
+    hemiIntensity: 0.6,
     roomFillColor: '#FFDCB0',
-    roomFillIntensity: 0.56,
-    envIntensity: 0.48,
-    wallTint: '#B4A99E',
+    roomFillIntensity: 0.62,
+    envIntensity: 0.42,
+    wallTint: '#AA9F94',
     starOpacity: 0.52,
   },
   {
@@ -171,12 +187,12 @@ const KEYFRAMES: Keyframe[] = [
     skyHorizon: '#1D2D4C',
     fog: '#111C31',
     sunColor: '#9FBDF2',
-    sunIntensity: 0.48,
-    hemiIntensity: 0.6,
+    sunIntensity: 0.44,
+    hemiIntensity: 0.58,
     roomFillColor: '#FFD2A0',
-    roomFillIntensity: 0.58,
-    envIntensity: 0.42,
-    wallTint: '#9B9289',
+    roomFillIntensity: 0.64,
+    envIntensity: 0.39,
+    wallTint: '#968D84',
     starOpacity: 0.98,
   },
   {
@@ -187,10 +203,10 @@ const KEYFRAMES: Keyframe[] = [
     fog: '#0F1A2E',
     sunColor: '#A8C4F5',
     sunIntensity: 0.42,
-    hemiIntensity: 0.56,
+    hemiIntensity: 0.58,
     roomFillColor: '#FFD2A0',
-    roomFillIntensity: 0.56,
-    envIntensity: 0.36,
+    roomFillIntensity: 0.64,
+    envIntensity: 0.38,
     wallTint: '#948B82',
     starOpacity: 1.0,
   },
@@ -286,11 +302,12 @@ export function computeAtmosphere(hourDecimal: number, weather: WeatherType): At
     skyBottom = lerpHex(skyBottom, '#8596AB', 0.5);
     skyHorizon = lerpHex(skyHorizon, '#A8B6C5', 0.54);
     fogColor = lerpHex(fogColor, '#8293A6', 0.5);
-    wallTint = lerpHex(wallTint, '#B4B1AC', 0.26);
+    wallTint = lerpHex(wallTint, '#B4B1AC', 0.24);
     sunColor = lerpHex(sunColor, '#CFDCE8', 0.55);
     sunIntensity *= 0.34;
     hemiIntensity *= 0.84;
-    envIntensity *= 0.62;
+    roomFillIntensity *= 0.84;
+    envIntensity *= 0.68;
     starOpacity *= 0.16;
   } else if (weather === 'RAIN') {
     // Heavy storm overcast blocks direct sun/moon beams and eliminates harsh tabletop specular glare
@@ -299,16 +316,16 @@ export function computeAtmosphere(hourDecimal: number, weather: WeatherType): At
     skyBottom = lerpHex(skyBottom, '#2E3E54', 0.68);
     skyHorizon = lerpHex(skyHorizon, '#46576E', 0.64);
     fogColor = lerpHex(fogColor, '#263447', 0.72);
-    wallTint = lerpHex(wallTint, '#7E8084', 0.38);
+    wallTint = lerpHex(wallTint, '#7E8084', 0.36);
 
     sunColor = lerpHex(sunColor, rainSunTarget, 0.88);
     sunIntensity *= lerp(0.05, 0.085, sunFade);
-    hemiIntensity *= lerp(0.48, 0.58, sunFade);
-    envIntensity *= lerp(0.28, 0.30, sunFade);
+    hemiIntensity *= lerp(0.48, 0.56, sunFade);
+    envIntensity *= lerp(0.28, 0.32, sunFade);
 
     // Keep interior softly cozy (cool muted fill during daytime rain, warm lamp bounce at night rain)
     roomFillColor = lerpHex('#FFD2A0', '#C8D3DF', sunFade * 0.68);
-    roomFillIntensity = lerp(0.46, 0.36, sunFade);
+    roomFillIntensity = lerp(0.54, 0.46, sunFade);
     starOpacity = 0;
   }
 
