@@ -78,6 +78,11 @@ function easeInOutCubic(x: number): number {
   return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
 }
 
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 const NOOP = () => {};
 
 function SceneReadyNotifier({ onReady }: { onReady?: () => void }) {
@@ -229,10 +234,35 @@ function CameraOrbitRig({
 }
 
 function SceneContents(props: OrihourCanvasProps) {
-  const { atmosphere, lampOn, walletOpen, weather } = props;
+  const { atmosphere, lampOn, walletOpen, weather, hourDecimal } = props;
+  const { gl } = useThree();
 
   const returnSlotTargetRef = useRef(new THREE.Vector3(-1.04, 1.815, -0.36));
   const bgHover = walletOpen ? NOOP : props.onHoverLabel;
+
+  // Smooth daytime factor (0 at night, 1 in full daylight) so daytime walls stay cozy & non-glaring
+  const dayFactor = useMemo(() => {
+    const h = ((hourDecimal % 24) + 24) % 24;
+    return smoothstepRange(5.5, 7.5, h) * (1 - smoothstepRange(16.5, 18.5, h));
+  }, [hourDecimal]);
+
+  useEffect(() => {
+    gl.toneMappingExposure = THREE.MathUtils.lerp(1.02, 0.9, dayFactor);
+  }, [gl, dayFactor]);
+
+  const effectiveWallTint = useMemo(() => {
+    if (dayFactor <= 0.001) return atmosphere.wallTint;
+    const col = new THREE.Color(atmosphere.wallTint);
+    const warmStone = new THREE.Color('#D5C7B4');
+    col.lerp(warmStone, 0.28 * dayFactor);
+    col.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.88, dayFactor));
+    return `#${col.getHexString()}`;
+  }, [atmosphere.wallTint, dayFactor]);
+
+  const envMult = THREE.MathUtils.lerp(0.68, 0.46, dayFactor);
+  const hemiMult = THREE.MathUtils.lerp(0.94, 0.6, dayFactor);
+  const roomFillMult = THREE.MathUtils.lerp(11.2, 4.8, dayFactor);
+  const sunMult = THREE.MathUtils.lerp(0.72, 0.54, dayFactor);
 
   const lampTarget = useMemo(() => {
     const obj = new THREE.Object3D();
@@ -259,24 +289,24 @@ function SceneContents(props: OrihourCanvasProps) {
       <CameraOrbitRig focus={props.cameraFocus} isEntryMode={Boolean(props.isEntryMode)} />
 
       {/* Balanced Soft Interior IBL */}
-      <Environment resolution={256} environmentIntensity={atmosphere.envIntensity * 0.68}>
+      <Environment resolution={256} environmentIntensity={atmosphere.envIntensity * envMult}>
         <Lightformer
           form="rect"
-          intensity={atmosphere.isNightHud ? 0.45 : 1.15}
+          intensity={atmosphere.isNightHud ? 0.45 : 0.82}
           color={atmosphere.skyHorizon}
           position={[-0.15, 2.6, -2.6]}
           scale={[3.0, 1.75, 1]}
         />
         <Lightformer
           form="circle"
-          intensity={Math.max(0.22, atmosphere.sunIntensity * 0.65)}
+          intensity={Math.max(0.22, atmosphere.sunIntensity * 0.52)}
           color={atmosphere.sunColor}
           position={[atmosphere.sunLightPosition[0] * 0.42, 3.4, -3.8]}
           scale={1.35}
         />
         <Lightformer
           form="rect"
-          intensity={0.55}
+          intensity={0.44}
           color="#F3ECE2"
           position={[0, 2.5, 6]}
           rotation={[0, Math.PI, 0]}
@@ -284,7 +314,7 @@ function SceneContents(props: OrihourCanvasProps) {
         />
         <Lightformer
           form="rect"
-          intensity={0.48}
+          intensity={0.38}
           color="#F1E9DE"
           position={[-5, 2.5, 1.5]}
           rotation={[0, Math.PI / 2, 0]}
@@ -292,7 +322,7 @@ function SceneContents(props: OrihourCanvasProps) {
         />
         <Lightformer
           form="rect"
-          intensity={0.48}
+          intensity={0.38}
           color="#F1E9DE"
           position={[5, 2.5, 1.5]}
           rotation={[0, -Math.PI / 2, 0]}
@@ -307,7 +337,7 @@ function SceneContents(props: OrihourCanvasProps) {
         />
         <Lightformer
           form="rect"
-          intensity={0.65}
+          intensity={0.5}
           color="#F7EFE2"
           position={[0, 4.5, 1.8]}
           rotation={[Math.PI / 2, 0, 0]}
@@ -324,14 +354,14 @@ function SceneContents(props: OrihourCanvasProps) {
       </Environment>
 
       <hemisphereLight
-        args={[atmosphere.roomFillColor, atmosphere.hemiGround, atmosphere.hemiIntensity * 0.94]}
+        args={[atmosphere.roomFillColor, atmosphere.hemiGround, atmosphere.hemiIntensity * hemiMult]}
       />
 
-      {/* Overhead Room Ambient Fill */}
+      {/* Overhead Room Ambient Fill (Softened in Daylight, Unchanged at Night) */}
       <pointLight
         position={[0.0, 4.1, 1.8]}
         color={atmosphere.roomFillColor}
-        intensity={atmosphere.roomFillIntensity * 11.2}
+        intensity={atmosphere.roomFillIntensity * roomFillMult}
         distance={14}
         decay={1.45}
       />
@@ -342,7 +372,7 @@ function SceneContents(props: OrihourCanvasProps) {
         position={atmosphere.sunLightPosition}
         target={sunTarget}
         color={atmosphere.sunColor}
-        intensity={atmosphere.sunIntensity * 0.72}
+        intensity={atmosphere.sunIntensity * sunMult}
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-radius={sunShadowRadius}
@@ -413,7 +443,7 @@ function SceneContents(props: OrihourCanvasProps) {
 
       <RoomDeskProps
         config={props.config}
-        wallTint={atmosphere.wallTint}
+        wallTint={effectiveWallTint}
         weather={props.weather}
         lampOn={lampOn}
         interactionLocked={walletOpen}
